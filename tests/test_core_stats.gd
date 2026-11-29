@@ -2,6 +2,8 @@ extends TestBase
 
 
 func run() -> void:
+	_test_base_overrides_survive_upgrade_rebuild()
+	_test_fixed_starter_templates()
 	_test_stat_sheet_defaults_and_clamping()
 	_test_stat_sheet_dual_multiplier_synergy()
 	_test_run_state_length_progression_and_timer()
@@ -388,3 +390,27 @@ func _test_starter_ball_catalog_seed_determinism_and_diversity() -> void:
 
 
 
+
+
+func _test_base_overrides_survive_upgrade_rebuild() -> void:
+	var bus := PhysicsSynergyBus.new()
+	var expected := {"mass": 3.2, "radius": 0.70, "bounce": 0.70, "linear_damp": 0.24}
+	for key in expected:
+		bus.stats.set_base_override(key, expected[key])
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("tailwind_sail"))
+	bus.rebuild_stats()
+	for key in expected:
+		assert_approx(bus.stats.get_stat(key), expected[key], 0.001, "Upgrade rebuild preserves starter " + key)
+	bus.reset_all()
+	assert_approx(bus.stats.get_stat("mass"), 1.5, 0.001, "New run clears starter base")
+
+
+func _test_fixed_starter_templates() -> void:
+	var expected := {"sphere": [1.5, 0.30], "rugby": [1.4, 0.40], "capsule_roller": [1.7, 0.25]}
+	for seed_value in [101, 202, 303]:
+		for ball in StarterBallCatalog.roll_starter_balls(seed_value):
+			assert_approx(ball.mass, expected[ball.shape_type][0], 0.001, "Shape fixes mass across seeds")
+			assert_approx(ball.bounce, expected[ball.shape_type][1], 0.001, "Shape fixes bounce across seeds")
+			assert_approx(ball.radius, 0.55)
+			assert_approx(ball.friction, 0.42)
+			assert_approx(ball.linear_damp, 0.32)

@@ -25,7 +25,7 @@ func reset_all() -> void:
 	combo_stacks = 0
 	_combo_idle_timer = 0.0
 	_combo_decay_accum = 0.0
-	stats.reset_modifiers()
+	stats.reset_all()
 
 
 func reset_level_transient() -> void:

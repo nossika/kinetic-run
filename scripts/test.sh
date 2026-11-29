@@ -34,5 +34,10 @@ resolve_godot_bin() {
 }
 
 GODOT="$(resolve_godot_bin)"
-"$GODOT" --headless --path . --import >/dev/null 2>&1 || true
-"$GODOT" --headless --path . -s res://tests/run_tests.gd
+mkdir -p build/logs
+"$GODOT" --headless --log-file "$PWD/build/logs/import.log" --path . --import >build/logs/import-output.log 2>&1
+if rg -q 'SCRIPT ERROR|Parse Error|Failed to load script' build/logs/import-output.log; then
+	cat build/logs/import-output.log
+	exit 1
+fi
+"$GODOT" --headless --fixed-fps 60 --log-file "$PWD/build/logs/tests.log" --path . -s res://tests/run_tests.gd -- "$@"

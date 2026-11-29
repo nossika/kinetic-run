@@ -24,7 +24,21 @@ func _execute_all() -> void:
 	suite_count += 1
 	total_assertions += sanity.passed_assertions
 
-	for suite_path in SUITES:
+	var selected: Array[String] = []
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--suite="):
+			printerr("Unknown test argument: " + arg)
+			quit(2)
+			return
+		var path := "res://tests/" + arg.trim_prefix("--suite=") + ".gd"
+		if not SUITES.has(path):
+			printerr("Unknown suite: " + path)
+			quit(2)
+			return
+		selected.append(path)
+	if selected.is_empty():
+		selected.assign(SUITES)
+	for suite_path in selected:
 		var script_res: GDScript = load(suite_path)
 		if script_res == null:
 			printerr("FAIL: Could not load suite: %s" % suite_path)

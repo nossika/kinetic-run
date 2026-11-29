@@ -81,7 +81,6 @@ static func roll_starter_balls(run_seed: int, count: int = 3) -> Array[StarterBa
 
 	var shape_order := _shuffle_indices(SHAPES.size(), rng)
 	var livery_order := _shuffle_indices(LIVERIES.size(), rng)
-	var profile_order := _shuffle_indices(3, rng)
 
 	var results: Array[StarterBallDefinition] = []
 	var total := maxi(1, count)
@@ -100,42 +99,18 @@ static func roll_starter_balls(run_seed: int, count: int = 3) -> Array[StarterBa
 		def.accent_color = liv_info["accent"] as Color
 		def.secondary_color = liv_info["secondary"] as Color
 
-		# Distinct physical flavor bias per shuffled archetype slot, plus seed variance
-		var bias := profile_order[slot % 3]
-		var raw_mass := 1.5
-		var raw_radius := 0.55
-		var raw_bounce := 0.30
-		var raw_friction := 0.45
-		var raw_damp := 0.32
-
-		match bias:
-			0:
-				# Heavy crusher / juggernaut bias
-				raw_mass = rng.randf_range(2.25, 3.45)
-				raw_radius = rng.randf_range(0.58, 0.72)
-				raw_bounce = rng.randf_range(0.12, 0.38)
-				raw_friction = rng.randf_range(0.48, 0.82)
-				raw_damp = rng.randf_range(0.24, 0.36)
-			1:
-				# High-bounce agile trickster bias
-				raw_mass = rng.randf_range(0.90, 1.55)
-				raw_radius = rng.randf_range(0.45, 0.57)
-				raw_bounce = rng.randf_range(0.58, 0.84)
-				raw_friction = rng.randf_range(0.32, 0.66)
-				raw_damp = rng.randf_range(0.20, 0.32)
-			_:
-				# Balanced / slick speedster or grippy all-rounder
-				raw_mass = rng.randf_range(1.30, 2.20)
-				raw_radius = rng.randf_range(0.50, 0.65)
-				raw_bounce = rng.randf_range(0.26, 0.58)
-				raw_friction = rng.randf_range(0.20, 0.78)
-				raw_damp = rng.randf_range(0.18, 0.34)
-
-		def.mass = clampf(_round_step(raw_mass, 0.1), 0.85, 3.60)
-		def.radius = clampf(_round_step(raw_radius, 0.02), 0.44, 0.74)
-		def.bounce = clampf(_round_step(raw_bounce, 0.05), 0.10, 0.85)
-		def.friction = clampf(_round_step(raw_friction, 0.05), 0.20, 0.85)
-		def.linear_damp = clampf(_round_step(raw_damp, 0.02), 0.18, 0.48)
+		# Shape determines the physical chassis; only the livery is randomized.
+		def.mass = 1.5
+		def.radius = 0.55
+		def.bounce = 0.30
+		def.friction = 0.42
+		def.linear_damp = 0.32
+		if def.shape_type == "rugby":
+			def.mass = 1.4
+			def.bounce = 0.40
+		elif def.shape_type == "capsule_roller":
+			def.mass = 1.7
+			def.bounce = 0.25
 
 		var prefix := _pick_trait_prefix(def, String(pal_info["adj"]))
 		def.display_name = "%s%s%s" % [prefix, String(liv_info["noun"]), def.shape_label]

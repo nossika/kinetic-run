@@ -25,7 +25,6 @@ var _flags: Dictionary = {}
 
 
 func reset_modifiers() -> void:
-	_base_overrides.clear()
 	_flats.clear()
 	_mults.clear()
 	_flags.clear()
@@ -89,3 +88,17 @@ func get_stat(key: String) -> float:
 		raw_val *= sqrt(current_radius / BASE_RADIUS)
 
 	return clampf(raw_val, float(def["min"]), float(def["max"]))
+
+
+func reset_all() -> void:
+	reset_modifiers()
+	_base_overrides.clear()
+
+
+func copy_sheet() -> StatSheet:
+	var result := StatSheet.new()
+	result._base_overrides = _base_overrides.duplicate(true)
+	result._flats = _flats.duplicate(true)
+	result._mults = _mults.duplicate(true)
+	result._flags = _flags.duplicate(true)
+	return result
