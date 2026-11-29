@@ -273,7 +273,10 @@ func _test_vertical_gravity_zero_roll_and_slope_stability() -> void:
 	# Pick a deterministic multi-chunk level where both 500g crates and 20kg ShieldBrutes sit down-slope
 	if world.has_method("restart_run_with_seed_text"):
 		world.call("restart_run_with_seed_text", "SLOPE_CHECK_2026")
-	world._start_level(3)
+	world._start_level(5)
+	# Measure descent on a flat local section, away from launch geometry.
+	var flat_record: Dictionary = world.track_generator.plan.chunk_at(1)
+	world.player_ball.reset_for_track(world.track_generator.track_local_to_world(Vector3(0.0, 0.7, flat_record.entry_z - 1.0)))
 	await scene_tree.physics_frame
 
 	var space_rid: RID = world.get_world_3d().space

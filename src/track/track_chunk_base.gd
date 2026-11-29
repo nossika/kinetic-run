@@ -44,6 +44,15 @@ func build_chunk(p_type: String, p_entry_z: float) -> void:
 	exit_z = entry_z - length
 
 
+func build_safe_straight(p_entry_z: float, length_m: float) -> void:
+	chunk_type = "SafeStraight"
+	entry_z = p_entry_z
+	length = length_m
+	exit_z = entry_z - length
+	position = Vector3(0.0, 0.0, entry_z)
+	_build_straight_wide()
+
+
 func _add_floor_slab(local_pos: Vector3, size: Vector3, color: Color, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.position = local_pos
