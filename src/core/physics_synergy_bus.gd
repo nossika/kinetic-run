@@ -121,7 +121,6 @@ func _dispatch_event(event_name: String, ctx: PhysicsEventContext, delta: float)
 	var out: Dictionary = {
 		"forward_impulse": 0.0,
 		"shockwaves": [],
-		"bonus_time": 0.0,
 	}
 
 	var converter_repeats := 1

@@ -905,8 +905,7 @@ func _consume_synergy_actions(actions: Dictionary) -> void:
 	if fwd_j > 0.0:
 		apply_forward_impulse(fwd_j)
 	var waves: Array = actions.get("shockwaves", [])
-	var bonus_t := float(actions.get("bonus_time", 0.0))
-	if waves.size() > 0 or bonus_t > 0.0:
+	if waves.size() > 0:
 		synergy_actions_requested.emit(actions)
 
 

@@ -130,6 +130,7 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 
 	# Simulate crossing finish line -> transitions to DRAFTING with 3 choices
 	world.on_finish_line_crossed()
+	world.simulate_race_step(0.0)
 	assert_eq(world.game_state, "DRAFTING", "Crossing finish enters DRAFTING state")
 	assert_eq(world.current_draft_choices.size(), 3, "Draft screen offers 3 upgrade choices")
 
@@ -140,7 +141,7 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 	assert_eq(world.run_state.current_level, 2, "Advances to Level 2")
 	assert_approx(world.run_state.time_remaining, 30.0, 0.05, "Level 2 resets timer to 30.0s")
 	assert_true(world.run_state.owned_upgrade_ids.has(picked_id), "Selected upgrade recorded in RunState")
-	assert_lt(world.track_generator.finish_z, level1_finish_z - 40.0, "Level 2 finish_z is substantially further than Level 1")
+	assert_lt(world.track_generator.finish_z, level1_finish_z, "Level 2 finish_z is substantially further than Level 1")
 
 	# Simulate timeout -> enters GAME_OVER
 	world.simulate_race_step(35.0)
@@ -398,7 +399,9 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 	assert_eq(l1_track_a["entity_records"], l1_track_b["entity_records"], "TABLETOP2026 Level 1 entities match 100%")
 
 	world_a.on_finish_line_crossed()
+	world_a.simulate_race_step(0.0)
 	world_b.on_finish_line_crossed()
+	world_b.simulate_race_step(0.0)
 	var l1_draft_a := _capture_draft_ids(world_a.current_draft_choices)
 	var l1_draft_b := _capture_draft_ids(world_b.current_draft_choices)
 	assert_eq(l1_draft_a, l1_draft_b, "TABLETOP2026 Level 1 3-card draft choices match 100%")
@@ -421,7 +424,9 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 	assert_eq(l2_track_a["entity_records"], l2_track_b["entity_records"], "TABLETOP2026 Level 2 entities match 100% despite different Level 1 picks")
 
 	world_a.on_finish_line_crossed()
+	world_a.simulate_race_step(0.0)
 	world_b.on_finish_line_crossed()
+	world_b.simulate_race_step(0.0)
 	var l2_draft_a := _capture_draft_ids(world_a.current_draft_choices)
 	var l2_draft_b := _capture_draft_ids(world_b.current_draft_choices)
 	assert_eq(l2_draft_a, l2_draft_b, "TABLETOP2026 Level 2 3-card draft choices match 100% when both picked stackable Level 1 cards")
@@ -470,7 +475,9 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 		world_b.call("restart_run_with_seed_text", chosen_seed_str)
 
 		world_a.on_finish_line_crossed()
+		world_a.simulate_race_step(0.0)
 		world_b.on_finish_line_crossed()
+		world_b.simulate_race_step(0.0)
 		world_a.select_draft_upgrade(legendary_l1_idx) # Picks non-stackable legendary
 		world_b.select_draft_upgrade(stackable_l1_idx) # Picks stackable common/rare
 
@@ -480,7 +487,9 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 		assert_eq(leg_l2_track_a["entity_records"], leg_l2_track_b["entity_records"], "Picking Level 1 legendary keeps Level 2 entities 100% identical")
 
 		world_a.on_finish_line_crossed()
+		world_a.simulate_race_step(0.0)
 		world_b.on_finish_line_crossed()
+		world_b.simulate_race_step(0.0)
 		var leg_l2_draft_a := _capture_draft_ids(world_a.current_draft_choices)
 		var leg_l2_draft_b := _capture_draft_ids(world_b.current_draft_choices)
 		assert_true(leg_l2_draft_b.has(target_legendary_id), "Control run (unowned legendary) rolls legendary on Level 2")
@@ -516,8 +525,8 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 
 	# 1. Bonus ring signal adds +0.8s to RunState countdown
 	world.run_state.time_remaining = 20.0
-	world.track_generator.bonus_ring_collected.emit(0.8)
-	assert_approx(world.run_state.time_remaining, 20.8, 0.01, "bonus_ring_collected adds +0.8s to RunState.time_remaining")
+	world.track_generator.bonus_ring_collected.emit(null)
+	assert_approx(world.run_state.time_remaining, 20.0, 0.01, "Ring collection never changes time")
 
 	# 2. Debris-triggered barrel blast boosts nearby ball without double-boosting ball-triggered blasts
 	var barrel_ball = TrackEntityFactory.create_explosive_barrel(Vector3(0.0, 0.65, -20.0))

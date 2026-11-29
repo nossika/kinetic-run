@@ -16,7 +16,7 @@ func _test_catalog_12_upgrades_and_unique_draft() -> void:
 
 	var catalog = catalog_script.new()
 	var all_defs: Array = catalog.get_all_upgrades()
-	assert_eq(all_defs.size(), 12, "Catalog registers all 12 initial atomic upgrades")
+	assert_eq(all_defs.size(), 11, "Legacy pool excludes timer extensions")
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
@@ -131,7 +131,6 @@ func _test_kinetic_furnace_twin_resonance_and_guardrails() -> void:
 	var catalog = catalog_script.new()
 	var bus = bus_script.new()
 	bus.apply_upgrade(catalog.get_upgrade("kinetic_furnace"))
-	bus.apply_upgrade(catalog.get_upgrade("smash_chrono"))
 
 	var mass: float = bus.stats.get_stat("mass")
 	var ctx_slow = ctx_script.create(8.0, 0.0, 0.0, mass, 0.0, Vector3.BACK, Vector3.ZERO, 0, 0)
@@ -145,11 +144,11 @@ func _test_kinetic_furnace_twin_resonance_and_guardrails() -> void:
 		"Kinetic Furnace shockwave force scales strongly with kinetic energy (speed^2)"
 	)
 
-	# Add Twin Resonance -> converter triggers double, so 1 smash counts twice toward Smash Chrono (2 + 2 = 4 -> +1.5s!)
+	# Twin Resonance doubles the legacy converter.
 	bus.apply_upgrade(catalog.get_upgrade("twin_resonance"))
 	var res_twin: Dictionary = bus.on_smash_target(ctx_fast)
 	assert_eq((res_twin["shockwaves"] as Array).size(), 2, "Twin Resonance triggers Kinetic Furnace twice")
-	assert_approx(float(res_twin["bonus_time"]), 1.5, 0.001, "4th cumulative smash trigger grants +1.5s bonus time")
+	assert_false(res_twin.has("bonus_time"), "Actions cannot extend time")
 
 	# Guardrail 1: chain_depth >= 3 stops emitting new shockwaves
 	var deep_ctx = ctx_script.create(28.0, 0.0, 0.0, mass, 0.0, Vector3.BACK, Vector3.ZERO, 0, 3)

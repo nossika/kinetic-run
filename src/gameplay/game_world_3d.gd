@@ -20,6 +20,9 @@ var selected_starter_ball: StarterBallDefinition = null
 var current_draft_choices: Array[UpgradeDefinition] = []
 var override_tilt_input: Variant = null
 
+var telemetry := RunTelemetry.new()
+var _finish_pending: bool = false
+
 var _vfx_rings: Array[Dictionary] = []
 
 
@@ -258,7 +261,9 @@ func _set_world_simulation_active(active: bool) -> void:
 
 func _start_level(level: int) -> void:
 	_set_world_simulation_active(true)
+	_finish_pending = false
 	run_state.begin_level(level)
+	telemetry.begin_level(level, RunState.target_length_for_level(level))
 	synergy_bus.reset_level_transient()
 	thrust_controller.reset()
 
@@ -289,6 +294,10 @@ func simulate_race_step(delta: float) -> void:
 	if game_state != "RACING":
 		return
 
+	if run_state.tick_timer(delta):
+		_enter_game_over()
+		return
+
 	var input_axis := _read_tilt_input()
 	var lat_mult := synergy_bus.stats.get_stat("tilt_lateral_force_mult")
 	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne())
@@ -307,11 +316,9 @@ func simulate_race_step(delta: float) -> void:
 
 	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
 	if not player_ball.is_respawning and local_pos.z <= track_generator.finish_z:
-		on_finish_line_crossed()
-		return
-
-	if run_state.tick_timer(delta):
-		_enter_game_over()
+		_finish_pending = true
+	if _finish_pending:
+		_enter_drafting()
 		return
 
 	_refresh_hud()
@@ -350,9 +357,19 @@ func _read_tilt_input() -> float:
 
 
 func on_finish_line_crossed() -> void:
-	if game_state != "RACING":
-		return
-	_set_world_simulation_active(true)
+	if game_state == "RACING":
+		_finish_pending = true
+
+
+func _record_level_result(completed: bool) -> void:
+	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
+	telemetry.finish_level(completed, BalanceConfig.ROUND_SECONDS - run_state.time_remaining, BalanceConfig.START_Z - local_pos.z)
+
+
+func _enter_drafting() -> void:
+	_finish_pending = false
+	_record_level_result(true)
+	_set_world_simulation_active(false)
 	game_state = "DRAFTING"
 	thrust_controller.reset()
 	player_ball.clear_thrust_indicators()
@@ -382,7 +399,8 @@ func select_draft_upgrade(choice_index: int) -> void:
 
 
 func _enter_game_over() -> void:
-	_set_world_simulation_active(true)
+	_record_level_result(false)
+	_set_world_simulation_active(false)
 	game_state = "GAME_OVER"
 	thrust_controller.reset()
 	player_ball.clear_thrust_indicators()
@@ -391,8 +409,8 @@ func _enter_game_over() -> void:
 	summary_panel.show_summary(run_state, _format_build_summary())
 
 
-func _on_bonus_ring_collected(seconds: float) -> void:
-	run_state.add_bonus_time(seconds)
+func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
+	telemetry.record_event("ring", str(ring.get_instance_id()) if ring != null else "")
 	_refresh_hud()
 
 
@@ -423,9 +441,6 @@ func _on_barrel_detonated(origin: Vector3, radius: float, force: float, chain_de
 
 
 func _on_synergy_actions_requested(actions: Dictionary) -> void:
-	var bonus_t := float(actions.get("bonus_time", 0.0))
-	if bonus_t > 0.0:
-		run_state.add_bonus_time(bonus_t)
 	var waves: Array = actions.get("shockwaves", [])
 	for w in waves:
 		var origin: Vector3 = w["origin"]

@@ -3,7 +3,7 @@ extends Node3D
 
 signal finish_crossed
 signal barrel_detonated(origin: Vector3, radius: float, force: float, chain_depth: int)
-signal bonus_ring_collected(seconds: float)
+signal bonus_ring_collected(ring: AerialBonusRing)
 
 const TRACK_SLOPE_PITCH_DEG: float = -11.0
 const START_APRON_LEN: float = 10.0
@@ -202,8 +202,8 @@ func _on_barrel_exploded(origin: Vector3, radius: float, force: float, chain_dep
 	barrel_detonated.emit(origin, radius, force, chain_depth)
 
 
-func _on_bonus_ring_collected(seconds: float) -> void:
-	bonus_ring_collected.emit(seconds)
+func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
+	bonus_ring_collected.emit(ring)
 
 
 func _roll_crate_tier(level: int, rng: RandomNumberGenerator) -> String:

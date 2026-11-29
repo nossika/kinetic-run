@@ -147,17 +147,6 @@ func _register_initial_12() -> void:
 		.with_mult("external_boost_mult", 0.75)
 	)
 
-	_register(
-		UpgradeDefinition.new(
-			"smash_chrono",
-			"碎障续秒器",
-			"rare",
-			"converter",
-			"每累计触发 4 次有效破障冲撞，倒计时立即 +1.5 秒并爆发一次前向提速脉冲。"
-		)
-		.with_hook("on_smash_target", _hook_smash_chrono)
-	)
-
 	# === Layer 3: Rule Breakers & Global Multipliers (规则篡改与全局乘区卡) ===
 	_register(
 		UpgradeDefinition.new(
@@ -252,22 +241,6 @@ static func _hook_tail_thruster(
 	var mult := bus.get_effective_impulse_mult() * float(count)
 	var thrust := (6.5 + 0.85 * absf(ctx.lateral_speed)) * ctx.mass * delta * mult
 	out["forward_impulse"] = float(out["forward_impulse"]) + thrust
-
-
-static func _hook_smash_chrono(
-	ctx: PhysicsEventContext,
-	bus: PhysicsSynergyBus,
-	count: int,
-	out: Dictionary,
-	_delta: float
-) -> void:
-	var hits := int(bus.runtime_counters.get("smash_chrono_hits", 0)) + 1
-	if hits >= 4:
-		hits -= 4
-		out["bonus_time"] = float(out["bonus_time"]) + 1.5 * float(count)
-		var mult := bus.get_effective_impulse_mult() * float(count)
-		out["forward_impulse"] = float(out["forward_impulse"]) + 10.0 * ctx.mass * mult
-	bus.runtime_counters["smash_chrono_hits"] = hits
 
 
 static func _hook_vector_refractor(

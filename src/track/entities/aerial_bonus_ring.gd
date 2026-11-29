@@ -1,9 +1,8 @@
 class_name AerialBonusRing
 extends Area3D
 
-signal ring_collected(bonus_seconds: float)
+signal ring_collected(ring: AerialBonusRing)
 
-const BONUS_SECONDS: float = 0.8
 const RING_BOOST_PER_KG: float = 15.0
 
 var is_collected: bool = false
@@ -71,5 +70,5 @@ func interact_with_ball(ball: PlayerBall3D) -> void:
 	visible = false
 	var origin := global_position if is_inside_tree() else position
 	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin)
-	ring_collected.emit(BONUS_SECONDS)
+	ring_collected.emit(self)
 	queue_free()

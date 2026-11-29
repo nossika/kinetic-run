@@ -95,6 +95,8 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	ball.step_ball(1.0 / 60.0, 0.0, 0.0)
 	assert_approx(ball.linear_velocity.length(), 85.0, 0.1, "Ball speed clamps at 85.0 m/s max")
 
+	# Register the new body before measuring a completed physics step.
+	await scene_tree.physics_frame
 	# Hold-to-thrust force & non-rotating HUD ring indicator check
 	ball.reset_for_track(Vector3(0.0, ball.current_radius, -5.0))
 	ball.rotation_degrees = Vector3(47.0, 23.0, -68.0)
@@ -355,7 +357,6 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 	# 3. Single-yield on_smash_target per persistent obstacle even when bumped twice
 	var bus_smash = bus_script.new()
 	bus_smash.apply_upgrade(catalog.get_upgrade("kinetic_furnace"))
-	bus_smash.apply_upgrade(catalog.get_upgrade("smash_chrono"))
 	bus_smash.apply_upgrade(catalog.get_upgrade("momentum_overload"))
 	var ball_smash = ball_script.new()
 	root.add_child(ball_smash)
@@ -384,7 +385,6 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 		await scene_tree.physics_frame
 
 	assert_eq(int(smash_stats["smashed"]), 1, "First collision with 500g crate emits target_smashed once")
-	assert_eq(int(bus_smash.runtime_counters.get("smash_chrono_hits", 0)), 1, "First collision increments smash_chrono_hits once")
 	assert_eq(int(smash_stats["waves"]), 1, "First collision triggers kinetic_furnace shockwave once")
 	assert_gt(float(smash_stats["first_wave_force"]), 28.0, "kinetic_furnace uses pre-impact kinetic energy sqrt(Ek)")
 	assert_eq(bus_smash.combo_stacks, 1, "Plowing through 500g crate grants 1 smash stack without false wall-bounce stack")
@@ -406,7 +406,6 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 			"Second physical collision still pushes persistent crate along -Z"
 		)
 		assert_eq(int(smash_stats["smashed"]), 1, "Second collision with same persistent crate does NOT emit target_smashed again")
-		assert_eq(int(bus_smash.runtime_counters.get("smash_chrono_hits", 0)), 1, "Second collision does NOT increment smash_chrono_hits again")
 		assert_eq(int(smash_stats["waves"]), 1, "Second collision does NOT trigger kinetic_furnace again")
 
 	# 4. Rebounding off 20kg ShieldBrute and 3kg BouncerSlime triggers on_wall_or_bumper_bounce

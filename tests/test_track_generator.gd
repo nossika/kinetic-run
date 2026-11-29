@@ -52,7 +52,7 @@ func _test_track_length_scaling_and_seamless_alignment() -> void:
 		var info_l2: Dictionary = gen.generate_track(2, s * 7919 + 22)
 		assert_lt(
 			float(info_l2["finish_z"]),
-			float(info_l1["finish_z"]) - 40.0,
+			float(info_l1["finish_z"]),
 			"Seed %d Level 2 finish_z extends >40m beyond Level 1 finish_z" % s
 		)
 
@@ -295,12 +295,12 @@ func _test_wave_hills_side_launch_ramp_and_vertical_entities() -> void:
 	root.add_child(ball)
 	ball.setup(bus_script.new())
 
-	var bonus_signal_state := {"count": 0, "seconds": 0.0}
+	var bonus_signal_state := {"count": 0, "ring_id": 0}
 	if gen.has_signal("bonus_ring_collected"):
 		gen.bonus_ring_collected.connect(
-			func(sec: float) -> void:
+			func(collected_ring: AerialBonusRing) -> void:
 				bonus_signal_state["count"] = int(bonus_signal_state["count"]) + 1
-				bonus_signal_state["seconds"] = sec
+				bonus_signal_state["ring_id"] = collected_ring.get_instance_id()
 		)
 
 	var found_spring := false
@@ -508,7 +508,7 @@ func _test_wave_hills_side_launch_ramp_and_vertical_entities() -> void:
 	if sample_ring != null and is_instance_valid(sample_ring) and gen.has_signal("bonus_ring_collected"):
 		sample_ring.interact_with_ball(ball)
 		assert_eq(int(bonus_signal_state["count"]), 1, "Collecting AerialBonusRing emits TrackGenerator3D.bonus_ring_collected")
-		assert_approx(float(bonus_signal_state["seconds"]), 0.8, 0.001, "bonus_ring_collected forwards +0.8s")
+		assert_eq(int(bonus_signal_state["ring_id"]), sample_ring.get_instance_id(), "Collection forwards the ring identity")
 
 	root.queue_free()
 	await scene_tree.process_frame

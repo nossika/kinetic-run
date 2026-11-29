@@ -537,7 +537,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		assert_gt(ball.linear_velocity.y, 10.0, "SpringPad launches ball upward with vy > 10.0 m/s")
 		assert_lt(ball.linear_velocity.z, -13.0, "SpringPad adds forward -Z boost")
 
-	# 2. AerialBonusRing: emits ring_collected(0.8) once and boosts forward -Z speed
+	# 2. AerialBonusRing: emits ring_collected(ring) once and boosts forward -Z speed
 	var has_ring := _script_has_method(factory_script, "create_aerial_bonus_ring")
 	assert_true(has_ring, "TrackEntityFactory exposes create_aerial_bonus_ring(pos)")
 	if has_ring:
@@ -547,11 +547,11 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		var stemless_ring = factory_script.create_aerial_bonus_ring(Vector3(0.0, 6.0, -18.0), false)
 		root.add_child(stemless_ring)
 		assert_false(stemless_ring.with_ground_stem, "create_aerial_bonus_ring(pos, false) sets with_ground_stem == false")
-		var collected_state := {"count": 0, "seconds": 0.0}
+		var collected_state := {"count": 0, "ring_id": 0}
 		ring.ring_collected.connect(
-			func(sec: float) -> void:
+			func(collected_ring: AerialBonusRing) -> void:
 				collected_state["count"] = int(collected_state["count"]) + 1
-				collected_state["seconds"] = sec
+				collected_state["ring_id"] = collected_ring.get_instance_id()
 		)
 		ball.linear_velocity = Vector3(0.0, 2.0, -10.0)
 		ball.step_ball(0.016, 0.0)
@@ -559,7 +559,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		ring.interact_with_ball(ball)
 		assert_true(ring.is_collected, "AerialBonusRing marks is_collected == true")
 		assert_eq(int(collected_state["count"]), 1, "AerialBonusRing emits ring_collected exactly once")
-		assert_approx(float(collected_state["seconds"]), 0.8, 0.001, "AerialBonusRing grants +0.8s bonus time")
+		assert_eq(int(collected_state["ring_id"]), ring.get_instance_id(), "Ring collection identifies its source")
 		assert_lt(ball.linear_velocity.z, -22.0, "AerialBonusRing strongly boosts forward -Z speed")
 
 	# 3. AerialBlocker: "soft_balloon" (0.25kg "250g", bounce>=0.90) vs "mag_iron" (12kg "12kg") RigidBody3D + deterministic phase

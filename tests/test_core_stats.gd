@@ -69,9 +69,9 @@ func _test_run_state_length_progression_and_timer() -> void:
 	if run_script == null:
 		return
 
-	assert_approx(run_script.target_length_for_level(1), 130.0, 0.01, "Level 1 length is 130m")
-	assert_approx(run_script.target_length_for_level(5), 375.0, 0.01, "Level 5 length is 375m")
-	assert_approx(run_script.target_length_for_level(10), 700.0, 0.01, "Level 10 length is 700m")
+	assert_approx(run_script.target_length_for_level(1), 120.0, 0.01, "Level 1 length is 120m")
+	assert_approx(run_script.target_length_for_level(5), 200.0, 0.01, "Level 5 length is 200m")
+	assert_approx(run_script.target_length_for_level(10), 325.0, 0.01, "Level 10 length is 325m")
 
 	for lvl in range(1, 12):
 		assert_gt(
@@ -85,11 +85,10 @@ func _test_run_state_length_progression_and_timer() -> void:
 	assert_eq(state.current_level, 1, "New run starts at level 1")
 	assert_approx(state.time_remaining, 30.0, 0.001, "Level starts with 30.0s")
 
-	state.add_bonus_time(20.0)
-	assert_approx(state.time_remaining, 45.0, 0.001, "Bonus time caps at 45.0s")
+	assert_false(state.has_method("add_bonus_time"), "No bonus time API")
 
 	var expired: bool = state.tick_timer(10.0)
-	assert_false(expired, "Timer not expired with 35s left")
+	assert_false(expired, "Timer not expired with 20s left")
 	expired = state.tick_timer(36.0)
 	assert_true(expired, "Timer expires when reaching 0")
 	assert_approx(state.time_remaining, 0.0, 0.001, "Timer clamps at 0.0")
@@ -165,11 +164,7 @@ func _test_upgrade_catalog_persistent_impact_copy() -> void:
 		"强力撞飞路障时按实时动能 √Ek 释放物理爆炸气浪，掀翻周围障碍并顺风推射自身。",
 		"kinetic_furnace copy reflects persistent physical impacts"
 	)
-	assert_eq(
-		catalog.get_upgrade("smash_chrono").description,
-		"每累计触发 4 次有效破障冲撞，倒计时立即 +1.5 秒并爆发一次前向提速脉冲。",
-		"smash_chrono copy reflects persistent physical impacts"
-	)
+	assert_eq(catalog.get_upgrade("smash_chrono"), null, "No timer extension card")
 	assert_eq(
 		catalog.get_upgrade("momentum_overload").description,
 		"【唯一】每次有效撞飞、落地或反弹叠 1 层过载（最高 20 层），每层使所有词条冲量输出 +12%。",
