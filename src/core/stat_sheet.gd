@@ -4,18 +4,19 @@ extends RefCounted
 const BASE_RADIUS: float = 0.55
 
 const STAT_DEFS: Dictionary = {
-	"mass": {"base": 1.5, "min": 0.5, "max": 15.0},
-	"radius": {"base": 0.55, "min": 0.35, "max": 1.6},
-	"bounce": {"base": 0.25, "min": 0.0, "max": 1.0},
-	"linear_damp": {"base": 0.35, "min": 0.02, "max": 5.0},
+	"mass": {"base": 1.5, "min": 0.6, "max": 8.0},
+	"radius": {"base": 0.55, "min": 0.35, "max": 0.95},
+	"bounce": {"base": 0.25, "min": 0.0, "max": 0.95},
+	"linear_damp": {"base": 0.35, "min": 0.08, "max": 5.0},
 	"forward_drive_mult": {"base": 1.0, "min": 0.2, "max": 6.0},
 	"max_tilt_deg": {"base": 35.0, "min": 20.0, "max": 55.0},
 	"tilt_lateral_force_mult": {"base": 1.0, "min": 0.5, "max": 4.0},
-	"air_gravity_scale": {"base": 1.0, "min": 0.25, "max": 3.0},
+	"air_gravity_scale": {"base": 1.0, "min": 1.0, "max": 2.4},
 	"smash_speed_loss_mult": {"base": 1.0, "min": 0.0, "max": 1.0},
-	"external_boost_mult": {"base": 1.0, "min": 0.5, "max": 5.0},
+	"external_boost_mult": {"base": 1.0, "min": 1.0, "max": 1e9},
 	"impulse_output_mult": {"base": 1.0, "min": 0.2, "max": 12.0},
-	"shockwave_radius_mult": {"base": 1.0, "min": 0.5, "max": 5.0},
+	"shockwave_radius_mult": {"base": 1.0, "min": 1.0, "max": 1e9},
+	"air_control": {"base": 0.65, "min": 0.65, "max": 1.0},
 }
 
 var _base_overrides: Dictionary = {}
@@ -82,10 +83,6 @@ func get_stat(key: String) -> float:
 		var list: Array = _mults[key]
 		for ratio in list:
 			raw_val *= maxf(0.0, 1.0 + float(ratio))
-
-	if key == "shockwave_radius_mult":
-		var current_radius := get_stat("radius")
-		raw_val *= sqrt(current_radius / BASE_RADIUS)
 
 	return clampf(raw_val, float(def["min"]), float(def["max"]))
 

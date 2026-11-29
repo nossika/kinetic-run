@@ -1,6 +1,7 @@
 extends SceneTree
 
 const SUITES: Array[String] = [
+	"res://tests/test_upgrade_state.gd",
 	"res://tests/test_streaming_track.gd",
 	"res://tests/test_level_plan.gd",
 	"res://tests/test_endless_rules.gd",
@@ -43,7 +44,7 @@ func _execute_all() -> void:
 		selected.assign(SUITES)
 	for suite_path in selected:
 		var script_res: GDScript = load(suite_path)
-		if script_res == null:
+		if script_res == null or not script_res.can_instantiate():
 			printerr("FAIL: Could not load suite: %s" % suite_path)
 			total_failures += 1
 			continue

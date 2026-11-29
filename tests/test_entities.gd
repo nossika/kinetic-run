@@ -374,9 +374,9 @@ func _test_shield_brute_rigidbody_and_slime_zone() -> void:
 	root.add_child(zone)
 	zone.on_ball_entered(ball)
 	assert_gt(ball.linear_damp, 3.5, "SlimeZone raises ball linear_damp")
-	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("maglev_shell"))
+	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("low_drag"))
 	ball.sync_from_stats()
-	assert_lt(ball.linear_damp, 0.4, "Maglev shell ignores SlimeZone damp")
+	assert_gt(ball.linear_damp, 3.5, "Low drag never removes slime penalty")
 	zone.on_ball_exited(ball)
 
 	root.queue_free()
@@ -393,7 +393,8 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	scene_tree.root.add_child(root)
 	var ball = _create_ball_in(root)
 	var catalog = catalog_script.new()
-	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("tailwind_sail")) # external_boost_mult * 1.75
+	for _rank in range(25):
+		ball.synergy_bus.apply_upgrade(catalog.get_upgrade("external_sail")) # external_boost_mult * 1.75
 	ball.sync_from_stats()
 
 	# BoostPad
@@ -786,7 +787,7 @@ func _test_sloped_floor_stability_and_flying_debris_barrel_hit() -> void:
 	var catalog_script: GDScript = load("res://src/upgrades/upgrade_catalog.gd")
 	if catalog_script != null:
 		var catalog = catalog_script.new()
-		slope_ball.synergy_bus.apply_upgrade(catalog.get_upgrade("momentum_overload"))
+		slope_ball.synergy_bus.apply_upgrade(catalog.get_upgrade("rebound_drive"))
 		slope_ball.synergy_bus.reset_level_transient()
 		var live_bumper = factory_script.create_pinball_bumper(Vector3(2.8, 0.65, -36.0))
 		sloped_root.add_child(live_bumper)
@@ -795,7 +796,7 @@ func _test_sloped_floor_stability_and_flying_debris_barrel_hit() -> void:
 		slope_ball.linear_velocity = sloped_root.global_transform.basis.x.normalized() * 9.0 - sloped_root.global_transform.basis.z.normalized() * 6.0
 		for _f in range(8):
 			await scene_tree.physics_frame
-		assert_eq(slope_ball.synergy_bus.combo_stacks, 1, "Real Jolt contact with PinballBumper triggers on_wall_or_bumper_bounce")
+		assert_eq(int(slope_ball.synergy_bus.runtime_counters.get("rebound", 0)), 1, "Real Jolt contact with PinballBumper triggers on_wall_or_bumper_bounce")
 		assert_gt(
 			(-sloped_root.global_transform.basis.z.normalized()).dot(slope_ball.linear_velocity),
 			15.0,
@@ -843,9 +844,9 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 
 	_add_flat_floor(root, -20.0, 70.0)
 	var catalog = catalog_script.new()
-	var sail_def = catalog.get_upgrade("tailwind_sail")
+	var sail_def = catalog.get_upgrade("external_sail")
 	assert_true(
-		sail_def != null and sail_def.description.contains("顺风/上升风场"),
+		sail_def != null and sail_def.tradeoff.contains("顺风、上升风"),
 		"tailwind_sail description documents tailwind/updraft wind zone synergy"
 	)
 
@@ -882,7 +883,8 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 	ball_base.linear_velocity = Vector3(0.0, 0.0, -4.0)
 
 	var ball_sail = _create_ball_in(root)
-	ball_sail.synergy_bus.apply_upgrade(catalog.get_upgrade("tailwind_sail"))
+	for _rank in range(25):
+		ball_sail.synergy_bus.apply_upgrade(catalog.get_upgrade("external_sail"))
 	ball_sail.sync_from_stats()
 	ball_sail.global_position = Vector3(4.0, 0.55, -15.0)
 	ball_sail.linear_velocity = Vector3(0.0, 0.0, -4.0)
@@ -919,7 +921,8 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 	ball_tw_base.linear_velocity = Vector3.ZERO
 
 	var ball_tw_sail = _create_ball_in(root)
-	ball_tw_sail.synergy_bus.apply_upgrade(catalog.get_upgrade("tailwind_sail"))
+	for _rank in range(25):
+		ball_tw_sail.synergy_bus.apply_upgrade(catalog.get_upgrade("external_sail"))
 	ball_tw_sail.sync_from_stats()
 	ball_tw_sail.global_position = Vector3(4.0, 0.55, -12.0)
 	ball_tw_sail.linear_velocity = Vector3.ZERO

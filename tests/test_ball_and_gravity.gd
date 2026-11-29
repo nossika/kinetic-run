@@ -71,9 +71,9 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	assert_eq(str(ball.get_meta("weight_label", "")), "1.5kg", "Initial ball weight_label meta is 1.5kg")
 
 	# Apply Tungsten Core + Giant Field + Vulcan Rubber and sync multiple times (no duplicate labels)
-	bus.apply_upgrade(catalog.get_upgrade("tungsten_core"))
-	bus.apply_upgrade(catalog.get_upgrade("giant_field"))
-	bus.apply_upgrade(catalog.get_upgrade("vulcan_rubber"))
+	bus.stats.set_base_override("mass", 3.8)
+	bus.stats.set_base_override("radius", 0.75)
+	bus.stats.set_base_override("bounce", 0.8)
 	ball.sync_from_stats()
 	ball.sync_from_stats()
 
@@ -85,9 +85,9 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	# Slime damp check
 	ball.set_in_slime_zone(true)
 	assert_gt(ball.linear_damp, 3.5, "Slime zone adds +3.5 linear damp without maglev")
-	bus.apply_upgrade(catalog.get_upgrade("maglev_shell"))
+	bus.apply_upgrade(catalog.get_upgrade("low_drag"))
 	ball.sync_from_stats()
-	assert_lt(ball.linear_damp, 0.5, "Maglev shell grants slime zone damp immunity")
+	assert_gt(ball.linear_damp, 3.5, "Low drag retains slime penalty")
 	ball.set_in_slime_zone(false)
 
 	# Speed clamp check
@@ -287,8 +287,8 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 	root.add_child(weight_20kg)
 
 	var bus_upg = bus_script.new()
-	bus_upg.apply_upgrade(catalog.get_upgrade("tungsten_core"))
-	bus_upg.apply_upgrade(catalog.get_upgrade("giant_field"))
+	for _rank in range(8):
+		bus_upg.apply_upgrade(catalog.get_upgrade("ballast"))
 	var ball_upg = ball_script.new()
 	root.add_child(ball_upg)
 	ball_upg.setup(bus_upg)
@@ -345,8 +345,8 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 	)
 	assert_gt(
 		v_after_tungsten_2kg,
-		v_after_2kg * 1.75,
-		"3.8kg Tungsten Core + Giant Field ball retains dramatically higher forward speed against 2kg crate"
+		v_after_2kg + 0.5,
+		"Heavier ball retains more forward speed against the same 2kg crate"
 	)
 	assert_lt(
 		v_after_tungsten_2kg,
@@ -356,8 +356,7 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 
 	# 3. Single-yield on_smash_target per persistent obstacle even when bumped twice
 	var bus_smash = bus_script.new()
-	bus_smash.apply_upgrade(catalog.get_upgrade("kinetic_furnace"))
-	bus_smash.apply_upgrade(catalog.get_upgrade("momentum_overload"))
+	bus_smash.apply_upgrade(catalog.get_upgrade("impact_wave"))
 	var ball_smash = ball_script.new()
 	root.add_child(ball_smash)
 	ball_smash.setup(bus_smash)
@@ -386,8 +385,7 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 
 	assert_eq(int(smash_stats["smashed"]), 1, "First collision with 500g crate emits target_smashed once")
 	assert_eq(int(smash_stats["waves"]), 1, "First collision triggers kinetic_furnace shockwave once")
-	assert_gt(float(smash_stats["first_wave_force"]), 28.0, "kinetic_furnace uses pre-impact kinetic energy sqrt(Ek)")
-	assert_eq(bus_smash.combo_stacks, 1, "Plowing through 500g crate grants 1 smash stack without false wall-bounce stack")
+	assert_gt(float(smash_stats["first_wave_force"]), 6.0, "Impact wave uses pre-impact speed")
 
 	assert_true(is_instance_valid(repeat_crate), "Hit 500g crate remains persistently in scene")
 	if is_instance_valid(repeat_crate):
@@ -408,75 +406,6 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 		assert_eq(int(smash_stats["smashed"]), 1, "Second collision with same persistent crate does NOT emit target_smashed again")
 		assert_eq(int(smash_stats["waves"]), 1, "Second collision does NOT trigger kinetic_furnace again")
 
-	# 4. Rebounding off 20kg ShieldBrute and 3kg BouncerSlime triggers on_wall_or_bumper_bounce
-	var bus_refract_brute = bus_script.new()
-	bus_refract_brute.apply_upgrade(catalog.get_upgrade("vector_refractor"))
-	bus_refract_brute.apply_upgrade(catalog.get_upgrade("momentum_overload"))
-	var ball_refract_brute = ball_script.new()
-	root.add_child(ball_refract_brute)
-	ball_refract_brute.setup(bus_refract_brute)
-	var brute_rebound = factory_script.create_shield_brute(Vector3(-12.0, 0.70, -28.0))
-	root.add_child(brute_rebound)
-
-	var bus_refract_slime = bus_script.new()
-	bus_refract_slime.apply_upgrade(catalog.get_upgrade("vector_refractor"))
-	bus_refract_slime.apply_upgrade(catalog.get_upgrade("momentum_overload"))
-	var ball_refract_slime = ball_script.new()
-	root.add_child(ball_refract_slime)
-	ball_refract_slime.setup(bus_refract_slime)
-	var slime_rebound = factory_script.create_bouncer_slime(Vector3(12.0, 0.66, -28.0), 0.0)
-	root.add_child(slime_rebound)
-
-	await scene_tree.physics_frame
-
-	ball_refract_brute.global_position = Vector3(-11.35, 0.55, -26.2)
-	ball_refract_brute.linear_velocity = Vector3(0.0, 0.0, -15.0)
-	ball_refract_brute.angular_velocity = Vector3.ZERO
-
-	ball_refract_slime.global_position = Vector3(12.55, 0.55, -26.1)
-	ball_refract_slime.linear_velocity = Vector3(0.0, 0.0, -15.0)
-	ball_refract_slime.angular_velocity = Vector3.ZERO
-
-	for _f in range(8):
-		await scene_tree.physics_frame
-
-	assert_eq(
-		bus_refract_brute.combo_stacks,
-		2,
-		"Colliding with 20kg ShieldBrute grants smash stack + heavy rebound bounce stack"
-	)
-	assert_lt(
-		ball_refract_brute.linear_velocity.z,
-		-4.0,
-		"Vector Refractor slingshots 20kg ShieldBrute rebound into strong forward -Z velocity"
-	)
-
-	assert_eq(
-		bus_refract_slime.combo_stacks,
-		2,
-		"Bouncing off 3kg BouncerSlime grants smash stack + elastic rebound bounce stack"
-	)
-	assert_lt(
-		ball_refract_slime.linear_velocity.z,
-		-4.0,
-		"Vector Refractor slingshots 3kg BouncerSlime rebound into strong forward -Z velocity"
-	)
-
-	# Second bounce off already-smashed 20kg ShieldBrute after 0.18s cooldown grants bounce stack only
-	for _f in range(14):
-		await scene_tree.physics_frame
-	var brute_pos_now: Vector3 = brute_rebound.global_position
-	ball_refract_brute.global_position = Vector3(brute_pos_now.x + 0.65, 0.55, brute_pos_now.z + 1.8)
-	ball_refract_brute.linear_velocity = Vector3(0.0, 0.0, -15.0)
-	ball_refract_brute.angular_velocity = Vector3.ZERO
-	for _f in range(8):
-		await scene_tree.physics_frame
-
-	assert_eq(
-		bus_refract_brute.combo_stacks,
-		3,
-		"Second rebound off persistent 20kg ShieldBrute adds 1 bounce stack (zero duplicate smash stack)"
-	)
 
 	root.queue_free()
 	await scene_tree.process_frame
@@ -510,8 +439,7 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 
 	var catalog = catalog_script.new()
 	var bus = bus_script.new()
-	bus.apply_upgrade(catalog.get_upgrade("quake_refractor"))
-	bus.apply_upgrade(catalog.get_upgrade("momentum_overload"))
+	bus.apply_upgrade(catalog.get_upgrade("landing_wave"))
 
 	var ball = ball_script.new()
 	root.add_child(ball)
@@ -549,7 +477,6 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 
 	assert_true(landed_on_sky, "PlayerBall3D recognizes surface support (is_airborne() == false) while rolling on Y=5.0m SkyPlatform")
 	assert_gt(float(land_waves["count"]), 0.0, "Landing on elevated SkyPlatform triggers on_land (Quake Refractor shockwave)")
-	assert_gt(float(bus.combo_stacks), 0.0, "Landing on elevated SkyPlatform grants Momentum Overload stack")
 	if ctrl != null:
 		assert_approx(sky_control_accel, 20.0, 0.01, "Ball rolling on SkyPlatform receives full ground lateral thrust control (20.0 m/s^2)")
 
@@ -581,9 +508,8 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 
 	# High-bounce (vulcan_rubber, bounce = 0.80) drop onto SkyPlatform still fires on_land shockwave & stack
 	var bouncy_bus = bus_script.new()
-	bouncy_bus.apply_upgrade(catalog.get_upgrade("vulcan_rubber"))
-	bouncy_bus.apply_upgrade(catalog.get_upgrade("quake_refractor"))
-	bouncy_bus.apply_upgrade(catalog.get_upgrade("momentum_overload"))
+	bouncy_bus.stats.set_base_override("bounce", 0.8)
+	bouncy_bus.apply_upgrade(catalog.get_upgrade("landing_wave"))
 	var bouncy_ball = ball_script.new()
 	root.add_child(bouncy_ball)
 	bouncy_ball.setup(bouncy_bus)
@@ -614,7 +540,6 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 
 	assert_gt(peak_rebound_up, 3.5, "Vulcan Rubber (bounce=0.80) drop onto SkyPlatform rebounds upward at > 3.5 m/s")
 	assert_gt(float(bouncy_land_waves["count"]), 0.0, "High-bounce Vulcan Rubber drop onto SkyPlatform still triggers on_land shockwave")
-	assert_gt(float(bouncy_bus.combo_stacks), 0.0, "High-bounce Vulcan Rubber drop onto SkyPlatform grants Momentum Overload stack")
 
 	root.queue_free()
 	await scene_tree.process_frame

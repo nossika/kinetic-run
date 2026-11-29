@@ -4,253 +4,70 @@ extends RefCounted
 var _upgrades: Array[UpgradeDefinition] = []
 var _by_id: Dictionary = {}
 
-
 func _init() -> void:
-	_register_initial_12()
+	_physical("ballast", "配重块", "质量 +0.3kg", "固定冲量和风的加速变小；撞击更有力。", "mass", 0.3)
+	_physical("light_shell", "轻质外壳", "质量 -0.2kg", "更易被撞偏，对外冲击变弱。", "mass", -0.2)
+	_physical("elastic_skin", "高弹外皮", "弹性 +0.10", "更容易弹离地面路线。", "bounce", 0.1)
+	_physical("wide_shell", "膨胀外壳", "半径 +0.04m，质量不变", "更易碰到障碍，迎风面积更大。", "radius", 0.04)
+	_physical("heavy_fall", "下坠配重", "空中重力倍率 +0.20", "最高点和腾空时间减少。", "air_gravity_scale", 0.2)
+	_physical("low_drag", "顺滑表皮", "普通阻尼 -0.04", "不免疫粘液，不额外产生推进。", "linear_damp", -0.04)
+	_event("landing_drive", "落地折射", "落地下降速度 ×0.35×√等级转为前向提速", "需要有效落地。", "land")
+	_event("landing_wave", "震地膜", "落地向外发波：0.50×质量×落速×√等级 N·s", "基础范围3m；推动障碍，不直接推自己。", "land", true)
+	_event("rebound_drive", "反弹折射", "反弹法线速度 ×0.45×√等级转为前向提速", "需要有效反弹，擦边不会凭空增益。", "rebound")
+	_event("impact_drive", "破障喷口", "有效破障获得 6×√等级 N·s 前向冲量", "同一目标只奖励一次；重球提速较少。", "smash")
+	_event("impact_wave", "破障震波", "破障发波：(4+0.15×质量×碰前速度)×√等级 N·s", "基础范围2.5m；每个目标只奖励一次。", "smash", true)
+	_add("loss_cell", "损耗电容", "收集接触平动能减少量的60%，容量60×√等级 J", "有效落地或反弹时释放；每目标一次尝试，坠落清空。")
+	_add("external_sail", "借力帆", "场景有利外力 ×(1+0.15×√等级)", "只影响设施推进和顺风、上升风分量；不放大卡牌推进。")
+	_add("wave_lens", "扩散膜", "卡牌波范围 ×(1+0.20×√等级)", "不增加中心冲量，最终半径最多12m。").requires_capability = "emits_wave"
+	_physical("air_steering", "空中舵", "空中侧推系数 +0.10", "最高1.0，不产生前向推进。", "air_control", 0.1)
+	_add("ring_bloom", "星环繁殖", "合法候选位置有50%概率多出现一个星环", "不改变基础赛道；可能本关没有新增环。").max_rank = 1
+	_add("air_ignition", "滞空点火", "连续腾空0.8秒后，前向速度 +4m/s", "每次腾空一次；稳定落地才重置，救援不触发。").max_rank = 1
+	_add("ring_trail", "追星尾迹", "穿过普通星环，在前方留下短暂追击环", "追击环存在2.5秒，且绝不再产生新环。").max_rank = 1
 
-
-func _register(def: UpgradeDefinition) -> void:
+func _add(id: String, title: String, description: String, tradeoff: String) -> UpgradeDefinition:
+	var def := UpgradeDefinition.new(id, title, description, tradeoff)
 	_upgrades.append(def)
-	_by_id[def.id] = def
+	_by_id[id] = def
+	return def
 
+func _physical(id: String, title: String, description: String, tradeoff: String, key: String, amount: float) -> void:
+	var def := _add(id, title, description, tradeoff)
+	def.stat_key = key
+	def.increment = amount
+
+func _event(id: String, title: String, description: String, tradeoff: String, event: String, wave: bool = false) -> void:
+	var def := _add(id, title, description, tradeoff)
+	def.event_name = event
+	def.layer = "converter"
+	if wave:
+		def.capabilities.append("emits_wave")
 
 func get_all_upgrades() -> Array[UpgradeDefinition]:
 	return _upgrades.duplicate()
 
+func get_upgrade(id: String) -> UpgradeDefinition:
+	return _by_id.get(id)
 
-func get_upgrade(upgrade_id: String) -> UpgradeDefinition:
-	return _by_id.get(upgrade_id, null)
-
-
-func roll_draft_choices(
-	rng: RandomNumberGenerator,
-	count: int,
-	owned_ids: Array[String]
-) -> Array[UpgradeDefinition]:
+func roll_draft_choices(rng: RandomNumberGenerator, count: int, build: BuildState, opportunities: Dictionary = {}) -> Array[UpgradeDefinition]:
 	var pool: Array[UpgradeDefinition] = []
+	var useful: Array[UpgradeDefinition] = []
 	for def in _upgrades:
-		if not def.stackable and owned_ids.has(def.id):
-			continue
-		pool.append(def)
-
-	var picked: Array[UpgradeDefinition] = []
-	var target_count := mini(count, pool.size())
-	for _i in range(target_count):
-		var total_w := 0.0
-		for candidate in pool:
-			total_w += candidate.rarity_weight()
-		var ticket := rng.randf_range(0.0, total_w)
-		var accum := 0.0
-		var chosen_idx := 0
-		for idx in range(pool.size()):
-			accum += pool[idx].rarity_weight()
-			if ticket <= accum:
-				chosen_idx = idx
-				break
-		picked.append(pool[chosen_idx])
-		pool.remove_at(chosen_idx)
-	return picked
-
-
-func _register_initial_12() -> void:
-	# === Layer 1: Chassis (底盘常数与乘区卡) ===
-	_register(
-		UpgradeDefinition.new(
-			"tungsten_core",
-			"实心钨核",
-			"common",
-			"chassis",
-			"质量 ×1.65，冲撞障碍时的前向减速损耗降低 50%（直接放大动量 P 与碾压优势）。"
-		)
-		.with_mult("mass", 0.65)
-		.with_mult("smash_speed_loss_mult", -0.50)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"vulcan_rubber",
-			"高弹硫化胶",
-			"common",
-			"chassis",
-			"弹性恢复系数 +0.55，落地与擦墙反弹保留更多动能。"
-		)
-		.with_flat("bounce", 0.55)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"maglev_shell",
-			"超导磁浮壳",
-			"common",
-			"chassis",
-			"滚动线性阻尼降低 55%，且完全免疫粘液减速带。"
-		)
-		.with_mult("linear_damp", -0.55)
-		.with_flag("immune_slime_damp")
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"giant_field",
-			"巨球力场",
-			"rare",
-			"chassis",
-			"球体半径 ×1.35，基础质量 +0.8kg，同步放大所有衍生冲击波半径。"
-		)
-		.with_mult("radius", 0.35)
-		.with_flat("mass", 0.8)
-	)
-
-	# === Layer 2: Converters (物理状态转化器卡) ===
-	_register(
-		UpgradeDefinition.new(
-			"quake_refractor",
-			"震地折射器",
-			"rare",
-			"converter",
-			"腾空落地时，将垂直砸地冲量的 55% 折射为前向冲刺，并释放环形震荡波。"
-		)
-		.with_hook("on_land", _hook_quake_refractor)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"kinetic_furnace",
-			"动能殉爆炉",
-			"rare",
-			"converter",
-			"强力撞飞路障时按实时动能 √Ek 释放物理爆炸气浪，掀翻周围障碍并顺风推射自身。"
-		)
-		.with_hook("on_smash_target", _hook_kinetic_furnace)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"tail_thruster",
-			"侧喷尾流喷口",
-			"common",
-			"converter",
-			"左右侧向推力 ×1.35；按住侧推持续变道时，将横向速度持续转化为前向推力。"
-		)
-		.with_mult("tilt_lateral_force_mult", 0.35)
-		.with_hook("on_physics_tick", _hook_tail_thruster)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"tailwind_sail",
-			"顺风帆装甲",
-			"common",
-			"chassis",
-			"受到加速带、缓冲桩、顺风/上升风场与爆炸气浪作用时，获得的有利推进力 ×1.75。"
-		)
-		.with_mult("external_boost_mult", 0.75)
-	)
-
-	# === Layer 3: Rule Breakers & Global Multipliers (规则篡改与全局乘区卡) ===
-	_register(
-		UpgradeDefinition.new(
-			"vector_refractor",
-			"矢量折射核心",
-			"legendary",
-			"rule_breaker",
-			"【唯一】撞击护栏或缓冲桩反弹时，将法线碰撞冲量的 80% 强制偏转为前向速度。",
-			false
-		)
-		.with_flag("vector_refract_bounce")
-		.with_hook("on_wall_or_bumper_bounce", _hook_vector_refractor)
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"momentum_overload",
-			"动量过载引擎",
-			"legendary",
-			"rule_breaker",
-			"【唯一】每次有效撞飞、落地或反弹叠 1 层过载（最高 20 层），每层使所有词条冲量输出 +12%。",
-			false
-		)
-		.with_flag("overload_engine")
-	)
-
-	_register(
-		UpgradeDefinition.new(
-			"twin_resonance",
-			"双相共振仪",
-			"legendary",
-			"rule_breaker",
-			"【唯一】所有物理状态转化器触发时额外结算 1 次（转化收益翻倍）。",
-			false
-		)
-		.with_flag("twin_resonance")
-	)
-
-
-static func _hook_quake_refractor(
-	ctx: PhysicsEventContext,
-	bus: PhysicsSynergyBus,
-	count: int,
-	out: Dictionary,
-	_delta: float
-) -> void:
-	var mult := bus.get_effective_impulse_mult() * float(count)
-	var vertical_j := ctx.mass * ctx.vertical_impact
-	out["forward_impulse"] = float(out["forward_impulse"]) + 0.55 * vertical_j * mult
-	if ctx.chain_depth < PhysicsSynergyBus.MAX_CHAIN_DEPTH:
-		var radius := 4.5 * bus.stats.get_stat("shockwave_radius_mult")
-		var force := (12.0 * ctx.mass + 0.35 * vertical_j) * mult
-		(out["shockwaves"] as Array).append({
-			"origin": ctx.world_pos,
-			"radius": radius,
-			"force": force,
-			"chain_depth": ctx.chain_depth + 1,
-		})
-
-
-static func _hook_kinetic_furnace(
-	ctx: PhysicsEventContext,
-	bus: PhysicsSynergyBus,
-	count: int,
-	out: Dictionary,
-	_delta: float
-) -> void:
-	var mult := bus.get_effective_impulse_mult() * float(count)
-	var root_ek := sqrt(maxf(0.0, ctx.kinetic_energy))
-	var self_push := (4.5 + 0.9 * root_ek) * mult * bus.stats.get_stat("external_boost_mult")
-	out["forward_impulse"] = float(out["forward_impulse"]) + self_push
-	if ctx.chain_depth < PhysicsSynergyBus.MAX_CHAIN_DEPTH:
-		var radius := 5.5 * bus.stats.get_stat("shockwave_radius_mult")
-		var force := (12.0 + 2.2 * root_ek) * mult
-		(out["shockwaves"] as Array).append({
-			"origin": ctx.world_pos,
-			"radius": radius,
-			"force": force,
-			"chain_depth": ctx.chain_depth + 1,
-		})
-
-
-static func _hook_tail_thruster(
-	ctx: PhysicsEventContext,
-	bus: PhysicsSynergyBus,
-	count: int,
-	out: Dictionary,
-	delta: float
-) -> void:
-	if absf(ctx.tilt_deg) <= 0.1 or delta <= 0.0:
-		return
-	var mult := bus.get_effective_impulse_mult() * float(count)
-	var thrust := (6.5 + 0.85 * absf(ctx.lateral_speed)) * ctx.mass * delta * mult
-	out["forward_impulse"] = float(out["forward_impulse"]) + thrust
-
-
-static func _hook_vector_refractor(
-	ctx: PhysicsEventContext,
-	bus: PhysicsSynergyBus,
-	_count: int,
-	out: Dictionary,
-	_delta: float
-) -> void:
-	var mult := bus.get_effective_impulse_mult()
-	var normal_speed := maxf(absf(ctx.lateral_speed), ctx.speed * 0.45)
-	var refracted_j := 0.80 * normal_speed * ctx.mass * mult
-	out["forward_impulse"] = float(out["forward_impulse"]) + refracted_j
+		if UpgradeEffects.is_eligible(def, build):
+			pool.append(def)
+			if UpgradeEffects.works_now(def, opportunities):
+				useful.append(def)
+	var chosen: Array[UpgradeDefinition] = []
+	if count > 0 and not useful.is_empty():
+		var guaranteed := useful[rng.randi_range(0, useful.size() - 1)]
+		chosen.append(guaranteed)
+		pool.erase(guaranteed)
+	while chosen.size() < count and not pool.is_empty():
+		var index := rng.randi_range(0, pool.size() - 1)
+		chosen.append(pool[index])
+		pool.remove_at(index)
+	for i in range(chosen.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var temp := chosen[i]
+		chosen[i] = chosen[j]
+		chosen[j] = temp
+	return chosen

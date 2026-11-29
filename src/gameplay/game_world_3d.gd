@@ -383,7 +383,8 @@ func _enter_drafting() -> void:
 	current_draft_choices = upgrade_catalog.roll_draft_choices(
 		draft_rng,
 		3,
-		run_state.owned_upgrade_ids
+		synergy_bus.build,
+		LevelPlan.create(run_state.current_level + 1, run_state.run_seed).get_opportunities()
 	)
 	_refresh_hud()
 	draft_panel.show_choices(run_state.current_level, current_draft_choices)
@@ -397,6 +398,13 @@ func select_draft_upgrade(choice_index: int) -> void:
 	var chosen := current_draft_choices[choice_index]
 	synergy_bus.apply_upgrade(chosen)
 	run_state.record_upgrade(chosen.id)
+	draft_panel.visible = false
+	_start_level(run_state.current_level + 1)
+
+
+func continue_without_upgrade() -> void:
+	if game_state != "DRAFTING":
+		return
 	draft_panel.visible = false
 	_start_level(run_state.current_level + 1)
 
@@ -528,8 +536,8 @@ func _refresh_hud() -> void:
 		player_ball.linear_velocity.length(),
 		player_ball.mass,
 		progress,
-		synergy_bus.combo_stacks,
-		synergy_bus.get_effective_impulse_mult(),
+		0,
+		1.0,
 		player_ball.is_respawning,
 		_format_build_summary(),
 		run_state.seed_text,

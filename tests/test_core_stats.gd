@@ -30,13 +30,13 @@ func _test_stat_sheet_defaults_and_clamping() -> void:
 	assert_approx(stats.get_stat("shockwave_radius_mult"), 1.0, 0.001, "Default shockwave radius mult is 1.0")
 
 	stats.add_flat("bounce", 5.0)
-	assert_approx(stats.get_stat("bounce"), 1.0, 0.001, "Bounce clamps at max 1.0")
+	assert_approx(stats.get_stat("bounce"), 0.95, 0.001, "Bounce clamps at max 0.95")
 
 	stats.add_flat("max_tilt_deg", 40.0)
 	assert_approx(stats.get_stat("max_tilt_deg"), 55.0, 0.001, "Max tilt clamps at 55.0 deg")
 
 	stats.add_mult("linear_damp", -0.999)
-	assert_approx(stats.get_stat("linear_damp"), 0.02, 0.001, "Linear damp clamps at min 0.02")
+	assert_approx(stats.get_stat("linear_damp"), 0.08, 0.001, "Linear damp clamps at min 0.08")
 
 
 func _test_stat_sheet_dual_multiplier_synergy() -> void:
@@ -53,14 +53,14 @@ func _test_stat_sheet_dual_multiplier_synergy() -> void:
 
 	# Radius scaling automatically scales shockwave_radius_mult by sqrt(radius / 0.55)
 	stats.add_mult("radius", 0.96) # 0.55 * 1.96 = 1.078 -> sqrt(1.96) = 1.4
-	assert_approx(stats.get_stat("shockwave_radius_mult"), 1.4, 0.005, "Shockwave radius scales with sqrt(radius / base_radius)")
+	assert_approx(stats.get_stat("shockwave_radius_mult"), 1.0, 0.005, "Ball radius never scales wave radius")
 
-	stats.set_flag("immune_slime_damp", true)
-	assert_true(stats.has_flag("immune_slime_damp"), "Flag immune_slime_damp enabled")
+	stats.set_flag("test_flag", true)
+	assert_true(stats.has_flag("test_flag"), "Flag test_flag enabled")
 
 	stats.reset_modifiers()
 	assert_approx(stats.get_stat("mass"), 1.5, 0.001, "reset_modifiers restores base mass")
-	assert_false(stats.has_flag("immune_slime_damp"), "reset_modifiers clears flags")
+	assert_false(stats.has_flag("test_flag"), "reset_modifiers clears flags")
 
 
 func _test_run_state_length_progression_and_timer() -> void:
@@ -148,28 +148,11 @@ func _test_deterministic_seed_parsing_and_subseeds() -> void:
 
 
 func _test_upgrade_catalog_persistent_impact_copy() -> void:
-	var catalog_script: GDScript = load("res://src/upgrades/upgrade_catalog.gd")
-	assert_true(catalog_script != null, "UpgradeCatalog script must exist")
-	if catalog_script == null:
-		return
-
-	var catalog = catalog_script.new()
-	assert_eq(
-		catalog.get_upgrade("tungsten_core").description,
-		"质量 ×1.65，冲撞障碍时的前向减速损耗降低 50%（直接放大动量 P 与碾压优势）。",
-		"tungsten_core copy reflects persistent physical impacts"
-	)
-	assert_eq(
-		catalog.get_upgrade("kinetic_furnace").description,
-		"强力撞飞路障时按实时动能 √Ek 释放物理爆炸气浪，掀翻周围障碍并顺风推射自身。",
-		"kinetic_furnace copy reflects persistent physical impacts"
-	)
-	assert_eq(catalog.get_upgrade("smash_chrono"), null, "No timer extension card")
-	assert_eq(
-		catalog.get_upgrade("momentum_overload").description,
-		"【唯一】每次有效撞飞、落地或反弹叠 1 层过载（最高 20 层），每层使所有词条冲量输出 +12%。",
-		"momentum_overload copy reflects persistent physical impacts"
-	)
+	var catalog := UpgradeCatalog.new()
+	for def in catalog.get_all_upgrades():
+		assert_false(def.description.is_empty(), "Trait has a direct rule")
+		assert_false(def.tradeoff.is_empty(), "Trait explains cost or limitation")
+	assert_eq(catalog.get_upgrade("smash_chrono"), null, "No timer trait")
 
 
 func _test_material_library_metadata_and_friction() -> void:
@@ -392,7 +375,7 @@ func _test_base_overrides_survive_upgrade_rebuild() -> void:
 	var expected := {"mass": 3.2, "radius": 0.70, "bounce": 0.70, "linear_damp": 0.24}
 	for key in expected:
 		bus.stats.set_base_override(key, expected[key])
-	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("tailwind_sail"))
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("external_sail"))
 	bus.rebuild_stats()
 	for key in expected:
 		assert_approx(bus.stats.get_stat(key), expected[key], 0.001, "Upgrade rebuild preserves starter " + key)

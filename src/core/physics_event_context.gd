@@ -1,6 +1,11 @@
 class_name PhysicsEventContext
 extends RefCounted
 
+var event_name := ""
+var normal_speed := 0.0
+var root_event_id := ""
+var entity_id := ""
+
 var speed: float = 0.0
 var lateral_speed: float = 0.0
 var tilt_deg: float = 0.0

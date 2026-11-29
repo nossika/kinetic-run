@@ -214,15 +214,12 @@ func apply_starter_ball(def: StarterBallDefinition) -> void:
 		current_shape_type = def.shape_type
 		base_friction = def.friction
 		if synergy_bus != null:
-			synergy_bus.stats.set_base_override("mass", def.mass)
-			synergy_bus.stats.set_base_override("radius", def.radius)
-			synergy_bus.stats.set_base_override("bounce", def.bounce)
-			synergy_bus.stats.set_base_override("linear_damp", def.linear_damp)
+			synergy_bus.build.set_starter(def)
 	else:
 		current_shape_type = "sphere"
 		base_friction = 0.42
 		if synergy_bus != null:
-			synergy_bus.stats.clear_base_overrides()
+			synergy_bus.build.set_starter(null)
 
 	_build_nodes_if_needed()
 	sync_from_stats()
@@ -472,7 +469,7 @@ func _refresh_damp() -> void:
 		return
 	var base_damp := synergy_bus.stats.get_stat("linear_damp")
 	var extra_slime := 0.0
-	if _slime_zone_count > 0 and not synergy_bus.stats.has_flag("immune_slime_damp"):
+	if _slime_zone_count > 0:
 		extra_slime = 3.5
 	linear_damp = base_damp + extra_slime
 	angular_damp = 0.08
@@ -657,19 +654,6 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				"v_pre": v_pre,
 			})
 
-	if hit_movable_obstacle and not hit_undetonated_barrel and synergy_bus != null:
-		var loss_mult := synergy_bus.stats.get_stat("smash_speed_loss_mult")
-		if loss_mult < 0.999:
-			var fwd_dir := -get_track_basis().z.normalized()
-			var dv_fwd := v_pre.dot(fwd_dir) - state.linear_velocity.dot(fwd_dir)
-			if dv_fwd > 0.2:
-				var restore_ratio := 1.0 - clampf(loss_mult, 0.0, 1.0)
-				var restored_vel := state.linear_velocity + fwd_dir * (dv_fwd * restore_ratio)
-				var max_spd := v_pre.length()
-				if max_spd > 0.001 and restored_vel.length() > max_spd:
-					restored_vel = restored_vel.normalized() * max_spd
-				state.linear_velocity = restored_vel
-
 
 func _flush_pending_contact_events() -> void:
 	if _pending_contact_events.is_empty():
@@ -849,7 +833,7 @@ func make_event_context(
 	tilt_deg: float = 0.0
 ) -> PhysicsEventContext:
 	var spd := get_pre_step_speed()
-	var stacks := synergy_bus.combo_stacks if synergy_bus != null else 0
+	var stacks := 0
 	var lat_speed := linear_velocity.dot(_get_track_basis().x)
 	return PhysicsEventContext.create(
 		spd,
@@ -893,6 +877,7 @@ func notify_wall_or_bumper_bounce(normal: Vector3, contact_pos: Vector3, bonus_f
 		apply_forward_impulse(bonus_forward_impulse * ext_mult)
 	if synergy_bus != null:
 		var ctx := make_event_context(0.0, normal, contact_pos, 0)
+		ctx.normal_speed = maxf(0.0, -_saved_velocity_pre_step.dot(normal.normalized()))
 		var actions := synergy_bus.on_wall_or_bumper_bounce(ctx)
 		_consume_synergy_actions(actions)
 
