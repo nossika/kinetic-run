@@ -129,6 +129,7 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 	var level1_finish_z: float = world.track_generator.finish_z
 
 	# Simulate crossing finish line -> transitions to DRAFTING with 3 choices
+	world.player_ball.global_position = world.track_generator.track_local_to_world(Vector3(0.0, 1.0, world.track_generator.finish_z - 0.1))
 	world.on_finish_line_crossed()
 	world.simulate_race_step(0.0)
 	assert_eq(world.game_state, "DRAFTING", "Crossing finish enters DRAFTING state")
@@ -401,8 +402,10 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 	assert_eq(l1_track_a["chunk_types"], l1_track_b["chunk_types"], "TABLETOP2026 Level 1 chunks match 100%")
 	assert_eq(l1_track_a["entity_records"], l1_track_b["entity_records"], "TABLETOP2026 Level 1 entities match 100%")
 
+	world_a.player_ball.global_position = world_a.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_a.track_generator.finish_z - 0.1))
 	world_a.on_finish_line_crossed()
 	world_a.simulate_race_step(0.0)
+	world_b.player_ball.global_position = world_b.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_b.track_generator.finish_z - 0.1))
 	world_b.on_finish_line_crossed()
 	world_b.simulate_race_step(0.0)
 	var l1_draft_a := _capture_draft_ids(world_a.current_draft_choices)
@@ -426,8 +429,10 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 	assert_eq(l2_track_a["chunk_types"], l2_track_b["chunk_types"], "TABLETOP2026 Level 2 chunks match 100% despite different Level 1 picks")
 	assert_eq(l2_track_a["entity_records"], l2_track_b["entity_records"], "TABLETOP2026 Level 2 entities match 100% despite different Level 1 picks")
 
+	world_a.player_ball.global_position = world_a.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_a.track_generator.finish_z - 0.1))
 	world_a.on_finish_line_crossed()
 	world_a.simulate_race_step(0.0)
+	world_b.player_ball.global_position = world_b.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_b.track_generator.finish_z - 0.1))
 	world_b.on_finish_line_crossed()
 	world_b.simulate_race_step(0.0)
 	var l2_draft_a := _capture_draft_ids(world_a.current_draft_choices)
@@ -477,8 +482,10 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 		world_a.call("restart_run_with_seed_text", chosen_seed_str)
 		world_b.call("restart_run_with_seed_text", chosen_seed_str)
 
+		world_a.player_ball.global_position = world_a.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_a.track_generator.finish_z - 0.1))
 		world_a.on_finish_line_crossed()
 		world_a.simulate_race_step(0.0)
+		world_b.player_ball.global_position = world_b.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_b.track_generator.finish_z - 0.1))
 		world_b.on_finish_line_crossed()
 		world_b.simulate_race_step(0.0)
 		world_a.select_draft_upgrade(legendary_l1_idx) # Picks non-stackable legendary
@@ -489,8 +496,10 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 		assert_eq(leg_l2_track_a["chunk_types"], leg_l2_track_b["chunk_types"], "Picking Level 1 legendary keeps Level 2 chunks 100% identical")
 		assert_eq(leg_l2_track_a["entity_records"], leg_l2_track_b["entity_records"], "Picking Level 1 legendary keeps Level 2 entities 100% identical")
 
+		world_a.player_ball.global_position = world_a.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_a.track_generator.finish_z - 0.1))
 		world_a.on_finish_line_crossed()
 		world_a.simulate_race_step(0.0)
+		world_b.player_ball.global_position = world_b.track_generator.track_local_to_world(Vector3(0.0, 1.0, world_b.track_generator.finish_z - 0.1))
 		world_b.on_finish_line_crossed()
 		world_b.simulate_race_step(0.0)
 		var leg_l2_draft_a := _capture_draft_ids(world_a.current_draft_choices)

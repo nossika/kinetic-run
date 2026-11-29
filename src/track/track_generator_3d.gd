@@ -20,6 +20,10 @@ var total_length: float = 130.0
 
 var _track_root: Node3D = null
 var plan: LevelPlan
+var _loaded: Dictionary = {}
+var _retired_before_m := 0.0
+var _finish_root: Node3D
+var _consumed_ids: Dictionary = {}
 
 
 func get_track_root() -> Node3D:
@@ -47,6 +51,10 @@ func world_to_track_local(world_pos: Vector3) -> Vector3:
 
 
 func clear_track() -> void:
+	_consumed_ids.clear()
+	_loaded.clear()
+	_retired_before_m = 0.0
+	_finish_root = null
 	active_chunks.clear()
 	active_entities.clear()
 	if _track_root != null and is_instance_valid(_track_root):
@@ -71,17 +79,7 @@ func generate_track(level: int, seed_val: int) -> Dictionary:
 	finish_z = plan.finish_z
 	total_length = plan.total_length
 	_build_start_platform()
-	for record in plan.records_in_range(0.0, total_length):
-		var chunk := TrackChunkBase.new()
-		_track_root.add_child(chunk)
-		if record.type == "SafeStraight":
-			chunk.build_safe_straight(record.entry_z, record.length)
-		else:
-			chunk.build_chunk(record.type, record.entry_z)
-		active_chunks.append(chunk)
-		for entity in TrackPopulation.populate(chunk, record):
-			_spawn_entity(entity)
-	_build_finish_archway(finish_z)
+	update_window(0.0, 0.0)
 
 	return {
 		"total_length": total_length,
@@ -89,6 +87,103 @@ func generate_track(level: int, seed_val: int) -> Dictionary:
 		"chunks": active_chunks,
 		"entities": active_entities,
 	}
+
+
+func update_window(progress_m: float, safe_progress_m: float) -> void:
+	if plan == null:
+		return
+	var back := maxf(0.0, progress_m - BalanceConfig.WINDOW_BEHIND)
+	var wanted := {}
+	var records := plan.records_in_range(back, progress_m + BalanceConfig.WINDOW_AHEAD)
+	for record in plan.records_in_range(maxf(0.0, safe_progress_m - 2.0), safe_progress_m + 2.0):
+		if not records.any(func(other): return other.index == record.index):
+			records.append(record)
+	for record in records:
+		wanted[record.index] = true
+		if not _loaded.has(record.index):
+			_instance_record(record, record.to_m > _retired_before_m)
+	for index in _loaded.keys():
+		if wanted.has(index):
+			continue
+		var chunk: TrackChunkBase = _loaded[index]
+		_loaded.erase(index)
+		active_chunks.erase(chunk)
+		chunk.free()
+		for entity in active_entities.duplicate():
+			if is_instance_valid(entity) and int(entity.get_meta("chunk_index", -1)) == index:
+				if ("has_yielded_smash" in entity and entity.has_yielded_smash) or bool(entity.get_meta("base_boost_used", false)):
+					mark_consumed(entity)
+				active_entities.erase(entity)
+				entity.free()
+	active_entities = active_entities.filter(func(entity): return is_instance_valid(entity))
+	active_chunks.sort_custom(func(a, b): return a.entry_z > b.entry_z)
+	_retired_before_m = maxf(_retired_before_m, back)
+	for entity_id in _consumed_ids.keys():
+		if float(_consumed_ids[entity_id]) < _retired_before_m:
+			_consumed_ids.erase(entity_id)
+	if progress_m + BalanceConfig.WINDOW_AHEAD >= total_length and _finish_root == null:
+		_build_finish_archway(finish_z)
+	elif progress_m + BalanceConfig.WINDOW_AHEAD < total_length and is_instance_valid(_finish_root):
+		_finish_root.free()
+		_finish_root = null
+
+func _instance_record(record: Dictionary, spawn_population: bool) -> void:
+	var chunk := TrackChunkBase.new()
+	_track_root.add_child(chunk)
+	if record.type == "SafeStraight":
+		chunk.build_safe_straight(record.entry_z, record.length)
+	else:
+		chunk.build_chunk(record.type, record.entry_z)
+	chunk.set_meta("chunk_index", record.index)
+	_loaded[record.index] = chunk
+	active_chunks.append(chunk)
+	if spawn_population:
+		for entity in TrackPopulation.populate(chunk, record):
+			if _consumed_ids.has(entity.get_meta("entity_id", "")):
+				entity.free()
+			else:
+				_spawn_entity(entity)
+
+func crosses_finish(previous_local: Vector3, current_local: Vector3, ball_radius: float) -> bool:
+	if previous_local.z <= finish_z or current_local.z > finish_z:
+		return false
+	var span := previous_local.z - current_local.z
+	if span <= 0.0:
+		return false
+	var point := previous_local.lerp(current_local, (previous_local.z - finish_z) / span)
+	return absf(point.x) + ball_radius <= 6.3 and point.y >= ball_radius * 0.5 and point.y + ball_radius <= 7.0
+
+func support_at(local_pos: Vector3, radius: float) -> Dictionary:
+	if not is_inside_tree():
+		return {}
+	var query := PhysicsRayQueryParameters3D.create(
+		track_local_to_world(local_pos + Vector3.UP * 0.1),
+		track_local_to_world(local_pos - Vector3.UP * (radius + 0.45)))
+	query.collide_with_areas = false
+	query.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty() or not (hit.collider is StaticBody3D) or hit.collider.is_in_group("track_rail"):
+		return {}
+	if hit.normal.dot(_track_root.global_basis.y) < 0.5:
+		return {}
+	return hit
+
+func has_safe_flight_region(local_pos: Vector3) -> bool:
+	if plan == null or local_pos.z <= finish_z + 5.0 or local_pos.z >= plan.start_z:
+		return false
+	if absf(local_pos.x) > 5.2 or local_pos.y < 1.0 or local_pos.y > 6.0:
+		return false
+	var progress := plan.start_z - local_pos.z
+	for record in plan.records_in_range(progress, progress):
+		var offset: float = record.entry_z - local_pos.z
+		if record.type == "RampGap" and offset > 14.0 and offset < 20.0 and absf(local_pos.x) < 4.0:
+			return false
+		if record.type == "NarrowBridge" and absf(local_pos.x) > 1.8:
+			return false
+		if record.type == "SplitPath" and absf(local_pos.x) < 1.6:
+			return false
+		return true
+	return false
 
 
 func _build_start_platform() -> void:
@@ -106,8 +201,10 @@ func _build_start_platform() -> void:
 
 
 func _build_finish_archway(z_pos: float) -> void:
+	_finish_root = Node3D.new()
+	_track_root.add_child(_finish_root)
 	var finish_node := TrackChunkBase.new()
-	_track_root.add_child(finish_node)
+	_finish_root.add_child(finish_node)
 	finish_node._add_floor_slab(
 		Vector3(0.0, -0.3, z_pos - FINISH_RUNWAY_LEN * 0.5),
 		Vector3(15.0, 0.6, FINISH_RUNWAY_LEN),
@@ -121,7 +218,7 @@ func _build_finish_archway(z_pos: float) -> void:
 	for side_x in [-6.75, 6.75]:
 		var pillar_root := Node3D.new()
 		pillar_root.position = Vector3(side_x, 0.0, z_pos)
-		_track_root.add_child(pillar_root)
+		_finish_root.add_child(pillar_root)
 		MaterialLibrary.attach_anchored_flange_base(pillar_root, 0.0, 0.56, 0.56, false)
 
 		var pillar := MeshInstance3D.new()
@@ -133,22 +230,23 @@ func _build_finish_archway(z_pos: float) -> void:
 	var cm := ClayMeshBuilder.make_rounded_box(Vector3(14.6, 0.86, 0.86), 0.30, 3)
 	ClayMeshBuilder.assign_mesh(crossbar, cm, bar_mat)
 	crossbar.position = Vector3(0.0, 7.4, z_pos)
-	_track_root.add_child(crossbar)
+	_finish_root.add_child(crossbar)
 
 	var goal_area := Area3D.new()
-	goal_area.position = Vector3(0.0, 7.5, z_pos)
+	goal_area.position = Vector3(0.0, 3.5, z_pos)
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(28.0, 22.0, 3.5)
+	box.size = Vector3(12.6, 7.0, 0.2)
 	col.shape = box
 	goal_area.add_child(col)
 	goal_area.body_entered.connect(_on_goal_body_entered)
-	_track_root.add_child(goal_area)
+	_finish_root.add_child(goal_area)
 
 
 func _on_goal_body_entered(body: Node) -> void:
+	# Area is visual/diagnostic only; swept plane crossing owns completion.
 	if body is PlayerBall3D:
-		finish_crossed.emit()
+		return
 
 
 func _spawn_entity(ent: Node3D) -> void:
@@ -164,7 +262,14 @@ func _on_barrel_exploded(origin: Vector3, radius: float, force: float, chain_dep
 	barrel_detonated.emit(origin, radius, force, chain_depth)
 
 
+func mark_consumed(entity: Node3D) -> void:
+	var entity_id := String(entity.get_meta("entity_id", ""))
+	if not entity_id.is_empty():
+		_consumed_ids[entity_id] = BalanceConfig.START_Z - entity.position.z
+
+
 func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
+	mark_consumed(ring)
 	bonus_ring_collected.emit(ring)
 
 

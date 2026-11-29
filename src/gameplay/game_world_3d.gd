@@ -22,6 +22,7 @@ var override_tilt_input: Variant = null
 
 var telemetry := RunTelemetry.new()
 var _finish_pending: bool = false
+var _previous_local_pos := Vector3.ZERO
 
 var _vfx_rings: Array[Dictionary] = []
 
@@ -182,8 +183,7 @@ func _refresh_start_screen_state_and_preview() -> void:
 	synergy_bus.reset_level_transient()
 	thrust_controller.reset()
 
-	var level_seed := RunState.derive_track_seed(run_state.run_seed, 1)
-	track_generator.generate_track(1, level_seed)
+	track_generator.generate_track(1, run_state.run_seed)
 	player_ball.track_reference = track_generator.get_track_root()
 	if not current_starter_balls.is_empty():
 		player_ball.apply_starter_ball(current_starter_balls[0])
@@ -267,13 +267,13 @@ func _start_level(level: int) -> void:
 	synergy_bus.reset_level_transient()
 	thrust_controller.reset()
 
-	var level_seed := RunState.derive_track_seed(run_state.run_seed, level)
-	track_generator.generate_track(level, level_seed)
+	track_generator.generate_track(level, run_state.run_seed)
 
 	player_ball.track_reference = track_generator.get_track_root()
 	player_ball.sync_from_stats()
 	var start_pos := track_generator.track_local_to_world(Vector3(0.0, player_ball.current_radius + 0.15, -1.5))
 	player_ball.reset_for_track(start_pos)
+	_previous_local_pos = track_generator.world_to_track_local(start_pos)
 	chase_camera.snap_to_target(start_pos)
 
 	thrust_controller.apply_vertical_gravity_to_space(get_world_3d().space)
@@ -315,8 +315,10 @@ func simulate_race_step(delta: float) -> void:
 	)
 
 	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
-	if not player_ball.is_respawning and local_pos.z <= track_generator.finish_z:
+	track_generator.update_window(BalanceConfig.START_Z - local_pos.z, BalanceConfig.START_Z - player_ball.last_safe_pos.z)
+	if not player_ball.is_respawning and track_generator.crosses_finish(_previous_local_pos, local_pos, player_ball.current_radius):
 		_finish_pending = true
+	_previous_local_pos = local_pos
 	if _finish_pending:
 		_enter_drafting()
 		return
@@ -357,8 +359,9 @@ func _read_tilt_input() -> float:
 
 
 func on_finish_line_crossed() -> void:
-	if game_state == "RACING":
-		_finish_pending = true
+	if game_state == "RACING" and not player_ball.is_respawning:
+		var current := track_generator.world_to_track_local(player_ball.global_position)
+		_finish_pending = track_generator.crosses_finish(_previous_local_pos, current, player_ball.current_radius)
 
 
 func _record_level_result(completed: bool) -> void:

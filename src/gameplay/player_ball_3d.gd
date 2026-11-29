@@ -771,7 +771,14 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	# Update safe respawn anchor when comfortably near floor center in track-local space
 	if local_pos.y >= safe_floor_y - 0.5 and local_pos.y <= safe_floor_y + current_radius + 0.6:
 		if absf(local_pos.x) <= 3.0:
-			last_safe_pos = Vector3(0.0, safe_floor_y + current_radius + 0.2, local_pos.z)
+			var generator := track_reference.get_parent() as TrackGenerator3D if _has_valid_track_reference() else null
+			if generator != null:
+				var support := generator.support_at(local_pos, current_radius)
+				if not support.is_empty():
+					var floor_pos := generator.world_to_track_local(support.position)
+					last_safe_pos = Vector3(local_pos.x, floor_pos.y + current_radius + 0.2, local_pos.z)
+			else:
+				last_safe_pos = Vector3(0.0, safe_floor_y + current_radius + 0.2, local_pos.z)
 
 	# Airborne tracking & landing detection in track-local space
 	var currently_supported := has_ground_or_sky_support()

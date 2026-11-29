@@ -295,7 +295,7 @@ func _test_wave_hills_side_launch_ramp_and_vertical_entities() -> void:
 		var info: Dictionary = gen.generate_track(lvl, 9173)
 		var expected := 0
 		var ids := {}
-		for record in gen.plan.records_in_range(0.0, gen.total_length):
+		for record in gen.plan.records_in_range(0.0, BalanceConfig.WINDOW_AHEAD):
 			expected += record.slots.size()
 		assert_eq(info.entities.size(), expected, "Every planned slot instantiated exactly once")
 		for entity in info.entities:
@@ -367,15 +367,15 @@ func _test_deterministic_multi_level_seed_layout() -> void:
 		var track_seed_2: int = run_script.derive_track_seed(seed_main, lvl)
 		assert_eq(track_seed_1, track_seed_2, "RunState.derive_track_seed is deterministic for Level %d" % lvl)
 
-		var sig_a := _capture_track_signature(gen_a.generate_track(lvl, track_seed_1))
-		var sig_b := _capture_track_signature(gen_b.generate_track(lvl, track_seed_2))
+		var sig_a := _capture_track_signature(gen_a.generate_track(lvl, seed_main))
+		var sig_b := _capture_track_signature(gen_b.generate_track(lvl, seed_main))
 
 		assert_eq(sig_a["chunk_types"], sig_b["chunk_types"], "Same seed Level %d produces identical chunk type array" % lvl)
 		assert_eq(sig_a["entity_count"], sig_b["entity_count"], "Same seed Level %d produces identical entity count" % lvl)
 		assert_eq(sig_a["entity_records"], sig_b["entity_records"], "Same seed Level %d produces identical entity classes, tiers, rotations, phases, and local positions" % lvl)
 
 		var diff_seed: int = run_script.derive_track_seed(seed_other, lvl)
-		var sig_diff: Dictionary = _capture_track_signature(gen_b.generate_track(lvl, diff_seed))
+		var sig_diff: Dictionary = _capture_track_signature(gen_b.generate_track(lvl, seed_other))
 		var differs: bool = (sig_a["chunk_types"] != sig_diff["chunk_types"]) or (sig_a["entity_records"] != sig_diff["entity_records"])
 		assert_true(differs, "Different seed on Level %d produces a different track layout" % lvl)
 

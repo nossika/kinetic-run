@@ -43,6 +43,7 @@ func run() -> void:
 	for level in [9, 49, 99]:
 		world.restart_run(101)
 		world.run_state.current_level = level
+		world.player_ball.global_position = world.track_generator.track_local_to_world(Vector3(0.0, 1.0, world.track_generator.finish_z - 0.1))
 		world.on_finish_line_crossed()
 		world.simulate_race_step(0.0)
 		assert_eq(world.game_state, "DRAFTING", "No terminal stage")
