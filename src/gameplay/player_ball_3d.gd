@@ -2,6 +2,8 @@ class_name PlayerBall3D
 extends RigidBody3D
 
 signal synergy_actions_requested(actions: Dictionary)
+signal contact_snapshot(context: PhysicsEventContext)
+signal normalized_event(context: PhysicsEventContext)
 signal target_smashed(world_pos: Vector3)
 signal respawn_state_changed(respawning: bool)
 
@@ -15,6 +17,9 @@ const SURFACE_SUPPORT_GRACE: float = 0.08
 const OBSTACLE_BOUNCE_COOLDOWN: float = 0.18
 const MIN_OBSTACLE_REBOUND_DV: float = 3.2
 const MIN_RAIL_BOUNCE_DV: float = 0.75
+
+var event_gate := PhysicsEventGate.new()
+var _landing_context: PhysicsEventContext
 
 var synergy_bus: PhysicsSynergyBus = null
 var track_reference: Node3D = null
@@ -85,6 +90,8 @@ func _physics_process(delta: float) -> void:
 	_obstacle_bounce_cooldown = maxf(0.0, _obstacle_bounce_cooldown - delta)
 	_surface_support_timer = maxf(0.0, _surface_support_timer - delta)
 	_flush_pending_contact_events()
+	if not _is_paused:
+		_advance_event_support(delta)
 	if not is_respawning and not _is_paused:
 		_saved_velocity_pre_step = linear_velocity
 
@@ -152,13 +159,8 @@ func _set_ball_world_pos(world_pos: Vector3) -> void:
 
 
 func has_ground_or_sky_support() -> bool:
-	var local_pos := _to_track_local(_get_ball_world_pos())
-	if (local_pos.y - (safe_floor_y + current_radius)) <= 0.38:
+	if _surface_support_timer > 0.0 and linear_velocity.dot(_get_track_basis().y) <= 3.5:
 		return true
-	if _surface_support_timer > 0.0:
-		var up_speed := linear_velocity.dot(_get_track_basis().y)
-		if up_speed <= 3.5:
-			return true
 	return false
 
 
@@ -484,6 +486,8 @@ func set_in_slime_zone(inside: bool) -> void:
 
 
 func reset_for_track(start_pos: Vector3) -> void:
+	event_gate.begin_level()
+	_landing_context = null
 	_is_paused = false
 	is_respawning = false
 	respawn_time_left = 0.0
@@ -562,97 +566,46 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			entry["impulse"] = (entry["impulse"] as Vector3) + imp
 			entry["count"] = int(entry["count"]) + 1
 
-	var eff_mass := maxf(0.1, mass)
-	var v_post_raw := state.linear_velocity
-	var v_pre := _saved_velocity_pre_step
-	if total_contact_impulse.length_squared() > 0.0001:
-		v_pre = v_post_raw - (total_contact_impulse / eff_mass) - state.total_gravity * state.step
-	elif v_pre.length_squared() <= 0.0001:
-		v_pre = v_post_raw
-
+	var v_post := state.linear_velocity
+	# Jolt contact impulses are the solver's completed-step impulses. Reconstruct
+	# the immediately adjacent pre-solve translational velocity, not last frame.
+	var v_pre := v_post - total_contact_impulse / maxf(0.1, mass)
+	var valid_snapshot := total_contact_impulse.length_squared() > 0.000001 and v_pre.is_finite() and v_post.is_finite()
 	var track_up := get_track_basis().y.normalized()
-	var hit_movable_obstacle := false
-	var hit_undetonated_barrel := false
-
-	for cid in by_collider.keys():
+	for cid in by_collider:
 		var entry: Dictionary = by_collider[cid]
-		var col_node: Node = entry["collider"]
-		if col_node == null or not is_instance_valid(col_node):
-			continue
-		var cnt := float(maxi(1, int(entry["count"])))
-		var contact_pos: Vector3 = (entry["pos_sum"] as Vector3) / cnt
-		var norm_raw: Vector3 = entry["norm_sum"] as Vector3
-		var contact_normal := norm_raw.normalized() if norm_raw.length_squared() > 0.0001 else Vector3.UP
-		var col_impulse: Vector3 = entry["impulse"]
-		var impulse_mag := col_impulse.length()
-		if impulse_mag <= 0.001:
-			impulse_mag = eff_mass * (v_post_raw - v_pre).length()
-
-		if (
-			col_node is StaticBody3D
-			and not col_node.is_in_group("track_rail")
-			and not col_node.is_in_group("pinball_bumper")
-			and contact_normal.dot(track_up) >= 0.62
-		):
-			_surface_support_timer = SURFACE_SUPPORT_GRACE
-			var pre_up_vel := v_pre.dot(track_up)
-			if pre_up_vel < -2.2:
-				_elevated_landing_impact = true
-				_peak_downward_speed = maxf(_peak_downward_speed, -pre_up_vel)
-
-		if col_node.is_in_group("pinball_bumper") and col_node.has_method("trigger_bumper_bounce"):
-			_pending_contact_events.append({
-				"kind": "pinball_bumper",
-				"collider": col_node,
-				"normal": contact_normal,
-				"pos": contact_pos,
-				"v_pre": v_pre,
-			})
-		elif col_node.is_in_group("track_rail"):
-			var rail_dv := maxf(
-				col_impulse.dot(contact_normal) / eff_mass,
-				(v_post_raw - v_pre).dot(contact_normal)
-			)
-			if rail_dv >= MIN_RAIL_BOUNCE_DV:
-				_pending_contact_events.append({
-					"kind": "track_rail",
-					"collider": col_node,
-					"normal": contact_normal,
-					"pos": contact_pos,
-					"v_pre": v_pre,
-				})
-		elif col_node is ExplosiveBarrel:
-			var barrel := col_node as ExplosiveBarrel
-			if not barrel.is_detonated:
-				hit_undetonated_barrel = true
-				_pending_contact_events.append({
-					"kind": "explosive_barrel",
-					"collider": barrel,
-					"normal": contact_normal,
-					"pos": contact_pos,
-					"v_pre": v_pre,
-				})
-			else:
-				hit_movable_obstacle = true
-		elif col_node.has_method("on_ball_physical_impact"):
-			hit_movable_obstacle = true
-			var dv_from_col := col_impulse.dot(contact_normal) / eff_mass
-			var dv_from_vel := (v_post_raw - v_pre).dot(contact_normal)
-			var normal_rebound_dv := maxf(dv_from_col, dv_from_vel)
-			var v_post_n := v_post_raw.dot(contact_normal)
-			var obs_bounce := 0.0
-			if col_node is RigidBody3D and (col_node as RigidBody3D).physics_material_override != null:
-				obs_bounce = (col_node as RigidBody3D).physics_material_override.bounce
-			var did_rebound := (v_post_n >= -0.25) or (obs_bounce >= 0.75)
-			_pending_contact_events.append({
-				"kind": "movable_obstacle",
-				"collider": col_node,
-				"normal": contact_normal,
-				"pos": contact_pos,
-				"impulse_mag": impulse_mag,
-				"normal_rebound_dv": normal_rebound_dv if did_rebound else 0.0,
-				"v_pre": v_pre,
-			})
+		var collider: Node = entry.collider
+		var normal: Vector3 = entry.norm_sum.normalized()
+		var impulse: Vector3 = entry.impulse
+		var ctx := PhysicsEventContext.create(v_pre.length(), v_pre.dot(get_track_basis().x), 0.0, mass,
+			maxf(0.0, -v_pre.dot(track_up)), normal, entry.pos_sum / float(entry.count))
+		ctx.physics_tick = Engine.get_physics_frames()
+		ctx.entity_id = PhysicsEventGate.stable_id(collider)
+		ctx.root_event_id = "%s:%s:direct" % [ctx.physics_tick, ctx.entity_id]
+		ctx.pre_velocity = v_pre
+		ctx.post_velocity = v_post
+		ctx.contact_snapshot_valid = valid_snapshot
+		ctx.track_up = track_up
+		ctx.rescue_suppressed = is_respawning
+		var target_pre := Vector3.ZERO
+		if collider is RigidBody3D:
+			var target_mass: float = maxf(0.05, collider.mass)
+			ctx.target_velocity = collider.linear_velocity
+			target_pre = ctx.target_velocity + impulse / target_mass
+			var target_change := -impulse / target_mass
+			ctx.target_delta_v = (target_change - track_up * target_change.dot(track_up)).length()
+		ctx.normal_speed = maxf(0.0, -(v_pre - target_pre).dot(normal))
+		if collider is ExplosiveBarrel:
+			ctx.kind = "barrel"
+		elif collider is ShieldBrute or (collider is AerialBlocker and collider.blocker_type == "mag_iron"):
+			ctx.kind = "heavy"
+		elif collider.has_method("on_ball_physical_impact"):
+			ctx.kind = "movable"
+		elif collider is StaticBody3D and (collider.is_in_group("track_rail") or collider.is_in_group("pinball_bumper")):
+			ctx.kind = "static_rebound"
+		elif collider is StaticBody3D and normal.dot(track_up) >= 0.62:
+			ctx.kind = "floor"
+		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
 
 
 func _flush_pending_contact_events() -> void:
@@ -660,58 +613,84 @@ func _flush_pending_contact_events() -> void:
 		return
 	var events := _pending_contact_events.duplicate()
 	_pending_contact_events.clear()
-
 	if is_respawning or _is_paused:
 		return
-
-	for ev in events:
-		var raw_col: Variant = ev.get("collider", null)
-		if raw_col == null or not is_instance_valid(raw_col):
-			continue
-		var collider := raw_col as Node
+	events.sort_custom(func(a, b): return a.context.entity_id < b.context.entity_id)
+	var accepted: Array[PhysicsEventContext] = []
+	var facilities: Array[Dictionary] = []
+	for raw in events:
+		var collider: Node = raw.collider if is_instance_valid(raw.collider) else null
 		if collider == null or collider.is_queued_for_deletion():
 			continue
+		var ctx: PhysicsEventContext = raw.context
+		contact_snapshot.emit(ctx)
+		if collider.has_meta("environment_displacement_tick"):
+			event_gate._environment[ctx.entity_id] = int(collider.get_meta("environment_displacement_tick"))
+		if ctx.kind == "floor":
+			_surface_support_timer = SURFACE_SUPPORT_GRACE
+			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
+				_landing_context = ctx
+		elif ctx.kind in ["movable", "heavy"]:
+			if collider is AerialBlocker:
+				if raw.impulse.length() >= collider.untether_impulse:
+					collider.untether()
+			elif collider.has_method("dislodge"):
+				collider.dislodge()
+		for event in event_gate.observe_contact(ctx):
+			if event.event_name == "smash" and "has_yielded_smash" in collider:
+				collider.has_yielded_smash = true
+			accepted.append(event)
+		facilities.append(raw)
+	for event in accepted:
+		_emit_normalized_event(event)
+	for raw in facilities:
+		if not is_instance_valid(raw.collider):
+			continue
+		var collider: Node = raw.collider
+		var ctx: PhysicsEventContext = raw.context
+		# Scripted facilities run after the raw contact snapshots and card events.
+		if ctx.kind == "barrel" and not collider.is_detonated:
+			collider.on_ball_contact(self)
+		elif collider.is_in_group("pinball_bumper"):
+			collider.trigger_bumper_bounce(self, ctx.impact_normal)
 
-		var kind := str(ev.get("kind", ""))
-		var contact_normal: Vector3 = ev.get("normal", Vector3.UP)
-		var contact_pos: Vector3 = ev.get("pos", _get_ball_world_pos())
-		var v_pre: Vector3 = ev.get("v_pre", _saved_velocity_pre_step)
 
-		match kind:
-			"track_rail":
-				if _rail_bounce_cooldown <= 0.0:
-					_rail_bounce_cooldown = 0.12
-					if v_pre.length() > _saved_velocity_pre_step.length():
-						_saved_velocity_pre_step = v_pre
-					notify_wall_or_bumper_bounce(contact_normal, contact_pos, 0.0)
-			"pinball_bumper":
-				if collider.has_method("trigger_bumper_bounce"):
-					if v_pre.length() > _saved_velocity_pre_step.length():
-						_saved_velocity_pre_step = v_pre
-					collider.call("trigger_bumper_bounce", self, contact_normal)
-			"explosive_barrel":
-				if collider is ExplosiveBarrel:
-					var barrel := collider as ExplosiveBarrel
-					if not barrel.is_detonated:
-						if v_pre.length() > _saved_velocity_pre_step.length():
-							_saved_velocity_pre_step = v_pre
-						barrel.on_ball_contact(self)
-			"movable_obstacle":
-				var impulse_mag := float(ev.get("impulse_mag", 0.0))
-				var normal_rebound_dv := float(ev.get("normal_rebound_dv", 0.0))
-				if collider.has_method("on_ball_physical_impact"):
-					if v_pre.length() > _saved_velocity_pre_step.length():
-						_saved_velocity_pre_step = v_pre
-					var yielded_smash := bool(collider.call("on_ball_physical_impact", impulse_mag))
-					if yielded_smash:
-						if v_pre.length() > _saved_velocity_pre_step.length():
-							_saved_velocity_pre_step = v_pre
-						notify_obstacle_impact(contact_pos, 0)
-				if normal_rebound_dv >= MIN_OBSTACLE_REBOUND_DV and _obstacle_bounce_cooldown <= 0.0:
-					_obstacle_bounce_cooldown = OBSTACLE_BOUNCE_COOLDOWN
-					if v_pre.length() > _saved_velocity_pre_step.length():
-						_saved_velocity_pre_step = v_pre
-					notify_wall_or_bumper_bounce(contact_normal, contact_pos, 0.0)
+func _emit_normalized_event(ctx: PhysicsEventContext) -> void:
+	normalized_event.emit(ctx)
+	if ctx.event_name == "smash":
+		target_smashed.emit(ctx.world_pos)
+	if synergy_bus != null:
+		_consume_synergy_actions(synergy_bus._dispatch_event(ctx.event_name, ctx))
+
+
+func _advance_event_support(delta: float) -> void:
+	if is_respawning:
+		event_gate.time_s += maxf(0.0, delta)
+		return
+	var ctx := _landing_context
+	if ctx == null:
+		ctx = make_event_context(0.0, _get_track_basis().y, _get_ball_world_pos())
+	var supported := _surface_support_timer > 0.0
+	for event in event_gate.observe_support(supported, ctx.vertical_impact, delta, ctx):
+		_emit_normalized_event(event)
+	_landing_context = null
+	_air_time = event_gate.air_time
+	gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale") if not supported and synergy_bus != null else 1.0
+
+
+func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, chain_depth: int) -> void:
+	var ctx := make_event_context(0.0, _get_track_basis().y, entity.global_position, chain_depth)
+	ctx.physics_tick = Engine.get_physics_frames()
+	ctx.entity_id = PhysicsEventGate.stable_id(entity)
+	ctx.source_kind = "derived"
+	ctx.kind = "heavy" if entity is ShieldBrute or (entity is AerialBlocker and entity.blocker_type == "mag_iron") else "movable"
+	ctx.target_delta_v = (velocity_change - _get_track_basis().y * velocity_change.dot(_get_track_basis().y)).length()
+	ctx.speed = minf(ctx.speed, ctx.target_delta_v)
+	if entity.has_meta("environment_displacement_tick"):
+		event_gate._environment[ctx.entity_id] = int(entity.get_meta("environment_displacement_tick"))
+	for event in event_gate.observe_contact(ctx):
+		entity.has_yielded_smash = true
+		_emit_normalized_event(event)
 
 
 func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> void:
@@ -723,9 +702,11 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 
 	if is_respawning:
 		_pending_contact_events.clear()
+		event_gate.time_s += maxf(0.0, delta)
 		respawn_time_left -= delta
 		if respawn_time_left <= 0.0:
 			is_respawning = false
+			event_gate.reset_after_rescue()
 			freeze = false
 			var respawn_local := last_safe_pos + Vector3(0.0, 1.2, 0.0)
 			_set_ball_world_pos(_to_track_world(respawn_local))
@@ -742,6 +723,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	# Check fall below track abyss in track-local coordinates
 	if local_pos.y < safe_floor_y - FALL_Y_OFFSET:
 		is_respawning = true
+		event_gate.reset_after_rescue()
 		_surface_support_timer = 0.0
 		_elevated_landing_impact = false
 		respawn_time_left = RESPAWN_DURATION
@@ -764,27 +746,9 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 			else:
 				last_safe_pos = Vector3(0.0, safe_floor_y + current_radius + 0.2, local_pos.z)
 
-	# Airborne tracking & landing detection in track-local space
 	var currently_supported := has_ground_or_sky_support()
-	var landed_now := currently_supported or _elevated_landing_impact
-	_elevated_landing_impact = false
+	_advance_event_support(delta)
 	_surface_support_timer = maxf(0.0, _surface_support_timer - delta)
-	if not landed_now:
-		_air_time += delta
-		var down_speed := -linear_velocity.dot(track_basis.y)
-		if down_speed > _peak_downward_speed:
-			_peak_downward_speed = down_speed
-		if synergy_bus != null:
-			gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale")
-	else:
-		gravity_scale = 1.0
-		if _air_time >= AIRBORNE_MIN_TIME and _peak_downward_speed > 2.2:
-			var land_ctx := make_event_context(_peak_downward_speed, track_basis.y, world_pos, 0, thrust_axis)
-			if synergy_bus != null:
-				var land_actions := synergy_bus.on_land(land_ctx)
-				_consume_synergy_actions(land_actions)
-		_air_time = 0.0
-		_peak_downward_speed = 0.0
 
 	# Hold-to-thrust lateral force & instant-release gentle lateral stop damping
 	if absf(lateral_accel) > 0.0001:
@@ -875,11 +839,6 @@ func notify_wall_or_bumper_bounce(normal: Vector3, contact_pos: Vector3, bonus_f
 	if bonus_forward_impulse > 0.0:
 		var ext_mult := synergy_bus.stats.get_stat("external_boost_mult") if synergy_bus != null else 1.0
 		apply_forward_impulse(bonus_forward_impulse * ext_mult)
-	if synergy_bus != null:
-		var ctx := make_event_context(0.0, normal, contact_pos, 0)
-		ctx.normal_speed = maxf(0.0, -_saved_velocity_pre_step.dot(normal.normalized()))
-		var actions := synergy_bus.on_wall_or_bumper_bounce(ctx)
-		_consume_synergy_actions(actions)
 
 
 func notify_external_boost(base_forward_impulse: float, origin_pos: Vector3) -> void:
@@ -901,12 +860,6 @@ func _consume_synergy_actions(actions: Dictionary) -> void:
 		synergy_actions_requested.emit(actions)
 
 
-func _on_body_entered(body: Node) -> void:
-	if body == null or is_respawning:
-		return
-	if body.is_in_group("track_rail") and _rail_bounce_cooldown <= 0.0:
-		_rail_bounce_cooldown = 0.12
-		var world_pos := _get_ball_world_pos()
-		var local_x := _to_track_local(world_pos).x
-		var n := _get_track_basis().x * (-signf(local_x))
-		notify_wall_or_bumper_bounce(n, world_pos, 0.0)
+func _on_body_entered(_body: Node) -> void:
+	# Physical facts are sampled once by _integrate_forces; signals never award.
+	pass

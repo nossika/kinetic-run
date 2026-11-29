@@ -149,12 +149,17 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	var sloped_track := Node3D.new()
 	sloped_track.rotation_degrees = Vector3(-11.0, 0.0, 0.0)
 	root_node.add_child(sloped_track)
+	var support_floor := TrackChunkBase.new()
+	sloped_track.add_child(support_floor)
+	support_floor.build_safe_straight(0.0, 100.0)
 	ball.track_reference = sloped_track
 	ball.reset_for_track(sloped_track.to_global(Vector3(0.0, ball.current_radius, -2.0)))
 
 	# At z=-55m along -11 deg slope, world Y is ~-9.8m (< -8m), yet ball is right on the track floor!
 	ball.global_position = sloped_track.to_global(Vector3(0.0, ball.current_radius, -55.0))
 	ball.rotation_degrees = Vector3(135.0, -42.0, 88.0)
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
 	ball.linear_velocity = Vector3(6.0, 0.0, 0.0)
 	ball.step_ball(1.0 / 60.0, 0.0, 0.0)
 	assert_false(ball.is_respawning, "Ball on sloped floor at z=-55m does not falsely trigger world-Y fall")

@@ -99,9 +99,9 @@ func _test_crate_tiers_and_slime_momentum_thresholds() -> void:
 
 		var first_yield: bool = light_crate.on_ball_physical_impact(2.1)
 		var second_yield: bool = light_crate.on_ball_physical_impact(3.5)
-		assert_true(first_yield, "Impulse 2.1 >= 1.6 yields smash on 500g crate")
+		assert_false(first_yield, "Entity impact only unlocks physics; gate owns rewards")
 		assert_false(second_yield, "Second impact on same 500g crate does not yield smash twice")
-		assert_true(bool(light_crate.has_yielded_smash), "500g crate sets has_yielded_smash == true")
+		assert_false(bool(light_crate.has_yielded_smash), "Entity alone cannot award smash")
 		assert_eq(light_crate.collision_layer, 1, "Dislodged 500g crate keeps collision_layer == 1")
 		assert_eq(light_crate.collision_mask, 1, "Dislodged 500g crate keeps collision_mask == 1")
 
@@ -135,7 +135,7 @@ func _test_crate_tiers_and_slime_momentum_thresholds() -> void:
 			assert_approx(float(med_crate.min_smash_impulse), 2.6, 0.01, "2kg medium crate min_smash_impulse is 2.6")
 		if med_crate.has_method("on_ball_physical_impact"):
 			assert_false(med_crate.on_ball_physical_impact(2.0), "Impulse 2.0 (< 2.6) does not yield smash on 2kg crate")
-			assert_true(med_crate.on_ball_physical_impact(3.1), "Impulse 3.1 (>= 2.6) yields smash on 2kg crate")
+			assert_false(med_crate.on_ball_physical_impact(3.1), "Physical unlock never bypasses reward gate")
 			assert_eq(med_crate.collision_layer, 1, "2kg crate keeps collision_layer == 1 after impact")
 			assert_eq(med_crate.collision_mask, 1, "2kg crate keeps collision_mask == 1 after impact")
 
@@ -162,7 +162,7 @@ func _test_crate_tiers_and_slime_momentum_thresholds() -> void:
 		if "min_smash_impulse" in pin:
 			assert_approx(float(pin.min_smash_impulse), 1.6, 0.01, "WoodenPin min_smash_impulse is 1.6")
 		if pin.has_method("on_ball_physical_impact"):
-			assert_true(pin.on_ball_physical_impact(2.0), "Impulse 2.0 (>= 1.6) yields smash on WoodenPin")
+			assert_false(pin.on_ball_physical_impact(2.0), "Physical unlock never bypasses reward gate")
 			assert_false(pin.on_ball_physical_impact(2.5), "WoodenPin yields smash at most once")
 			assert_approx((pin as RigidBody3D).linear_damp, 0.10, 0.02, "Dislodged WoodenPin linear_damp is 0.10")
 			assert_approx((pin as RigidBody3D).angular_damp, 0.18, 0.02, "Dislodged WoodenPin angular_damp is 0.18")
@@ -219,7 +219,7 @@ func _test_crate_tiers_and_slime_momentum_thresholds() -> void:
 		assert_false(slime_twin.on_ball_physical_impact(2.5), "Medium impulse (2.5 < 3.2) dislodges BouncerSlime without smash")
 		assert_false(bool(slime_twin.get("is_patrolling")), "Impulse >= 2.2 stops BouncerSlime patrolling")
 		assert_true(bool(slime_twin.get("is_dislodged")), "Impulse >= 2.2 marks BouncerSlime is_dislodged == true")
-		assert_true(slime_twin.on_ball_physical_impact(3.6), "Strong impulse (3.6 >= 3.2) yields smash on BouncerSlime")
+		assert_false(slime_twin.on_ball_physical_impact(3.6), "Physical unlock never bypasses reward gate")
 		assert_false(slime_twin.on_ball_physical_impact(4.2), "BouncerSlime yields smash at most once")
 
 	slime_twin.queue_free()
@@ -325,7 +325,7 @@ func _test_shield_brute_rigidbody_and_slime_zone() -> void:
 	if persist_pin != null and persist_pin.has_method("apply_shockwave"):
 		persist_pin.apply_shockwave(Vector3(3.5, 0.4, -18.5), 6.5, 25.0, 1, ball)
 
-	assert_true(persist_brute.get("has_yielded_smash") == true, "Shockwave yields smash on 20kg ShieldBrute")
+	assert_false(persist_brute.get("has_yielded_smash") == true, "Heavy weights never award smash")
 	assert_approx(persist_brute.linear_damp, 0.16, 0.02, "Dislodged ShieldBrute linear_damp is 0.16")
 	assert_approx(persist_brute.angular_damp, 0.28, 0.02, "Dislodged ShieldBrute angular_damp is 0.28")
 
@@ -479,7 +479,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 		assert_gt(barrel.linear_velocity.length(), 4.0, "Detonated ExplosiveBarrel husk launches itself with spin/velocity")
 	assert_eq(int(exploded_count["n"]), 1, "ExplosiveBarrel detonates at most once")
 	assert_true(near_crate.get("has_yielded_smash") == true, "Barrel blast shockwave yields smash on nearby CrateObstacle")
-	assert_true(near_brute.get("has_yielded_smash") == true, "Barrel blast shockwave yields smash on nearby ShieldBrute")
+	assert_false(near_brute.get("has_yielded_smash") == true, "Barrel blast does not award smash on heavy weights")
 	assert_gt(near_crate.linear_velocity.length(), 2.0, "Barrel shockwave physically blasts nearby CrateObstacle")
 	assert_gt(near_brute.linear_velocity.length(), 0.5, "Barrel shockwave physically blasts nearby ShieldBrute")
 	assert_eq(near_crate.collision_layer, 1, "Shockwaved CrateObstacle remains on collision_layer == 1")
@@ -605,7 +605,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 			if balloon is RigidBody3D:
 				assert_approx((balloon as RigidBody3D).gravity_scale, 0.28, 0.02, "Untethered soft_balloon floats at gravity_scale ~ 0.28")
 				assert_approx((balloon as RigidBody3D).linear_damp, 0.48, 0.02, "Untethered soft_balloon linear_damp is 0.48")
-			assert_true(balloon.on_ball_physical_impact(1.1), "Impulse 1.1 (>= 0.8) yields smash on soft_balloon")
+			assert_false(balloon.on_ball_physical_impact(1.1), "Physical unlock never bypasses reward gate")
 			assert_false(balloon.on_ball_physical_impact(1.5), "soft_balloon yields smash at most once")
 
 		var mag_iron = factory_script.create_aerial_blocker(Vector3(0.0, 4.2, -26.0), "mag_iron", 1.2)
@@ -626,7 +626,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		if mag_iron.has_method("on_ball_physical_impact"):
 			assert_false(mag_iron.on_ball_physical_impact(3.0), "Impulse 3.0 (< 4.5) does not untether or smash 12kg mag_iron")
 			assert_true(bool(mag_iron.get("is_tethered")), "mag_iron stays tethered below 4.5 impulse")
-			assert_true(mag_iron.on_ball_physical_impact(5.2), "Impulse 5.2 (>= 4.5) untethers and smashes 12kg mag_iron")
+			assert_false(mag_iron.on_ball_physical_impact(5.2), "Physical unlock never bypasses reward gate")
 			assert_false(bool(mag_iron.get("is_tethered")), "mag_iron untethers at >= 4.5 impulse")
 			if mag_iron is RigidBody3D:
 				assert_approx((mag_iron as RigidBody3D).gravity_scale, 1.0, 0.01, "Untethered mag_iron restores gravity_scale == 1.0")
@@ -638,7 +638,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		root.add_child(mag_iron_wave)
 		mag_iron_wave.apply_shockwave(Vector3(1.0, 4.0, -26.5), 6.5, 25.0, 1, ball)
 		assert_true(mag_iron_wave.get("is_tethered") == false, "Shockwave untethers mag_iron AerialBlocker")
-		assert_true(mag_iron_wave.get("has_yielded_smash") == true, "Shockwave yields smash on mag_iron AerialBlocker")
+		assert_false(mag_iron_wave.get("has_yielded_smash") == true, "Locked iron never awards smash")
 
 	root.queue_free()
 	await scene_tree.process_frame

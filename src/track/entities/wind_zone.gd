@@ -261,6 +261,7 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var area_ab := 1.15 if ab.blocker_type == "soft_balloon" else 0.95
 		if ab.is_tethered:
 			if ab.blocker_type == "soft_balloon" and wind_force_newtons * area_ab >= 12.0:
+				ab.set_meta("environment_displacement_tick", Engine.get_physics_frames())
 				ab.untether()
 			else:
 				return
@@ -283,6 +284,8 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var pin := rb as WoodenPin
 		var f_pin := wind_force_newtons * 0.95 * rel_factor
 		if f_pin >= 9.5:
+			if not pin.is_dislodged:
+				pin.set_meta("environment_displacement_tick", Engine.get_physics_frames())
 			pin.dislodge()
 		var pin_up := (
 			pin.global_transform.basis.y.normalized()
@@ -297,8 +300,12 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var area_c := 0.90 if crate.weight_tier == "light" else 1.05
 		var f_crate := wind_force_newtons * area_c * rel_factor
 		if crate.weight_tier == "light" and f_crate >= 9.5:
+			if not crate.is_dislodged:
+				crate.set_meta("environment_displacement_tick", Engine.get_physics_frames())
 			crate.dislodge()
 		elif crate.weight_tier == "medium" and f_crate >= 34.0:
+			if not crate.is_dislodged:
+				crate.set_meta("environment_displacement_tick", Engine.get_physics_frames())
 			crate.dislodge()
 		crate.apply_central_force(w_world * f_crate)
 		return

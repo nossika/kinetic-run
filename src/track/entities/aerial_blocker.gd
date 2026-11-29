@@ -137,6 +137,10 @@ func _build_balloon_visuals() -> void:
 	add_child(knot_inst)
 
 
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	PhysicsEventGate.observe_environment_body(state, self)
+
+
 func _physics_process(delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if not _origin_captured:
@@ -185,41 +189,13 @@ func dislodge() -> void:
 func on_ball_physical_impact(impulse_mag: float) -> bool:
 	if impulse_mag >= untether_impulse:
 		untether()
-	if not has_yielded_smash and impulse_mag >= min_smash_impulse:
-		has_yielded_smash = true
-		return true
+
 	return false
 
 
-func _on_body_entered(body: Node) -> void:
-	if not (body is PlayerBall3D):
-		return
-	var ball := body as PlayerBall3D
-	if ball.is_respawning or ball.has_method("notify_obstacle_impact"):
-		return
-	var pre_vel := ball._saved_velocity_pre_step if ball._saved_velocity_pre_step.length_squared() > 0.001 else ball.linear_velocity
-	var post_vel := ball.linear_velocity
-	var impulse_est := ball.mass * (post_vel - pre_vel).length()
-	if impulse_est < 0.05:
-		var mu := (ball.mass * mass) / maxf(0.05, ball.mass + mass)
-		impulse_est = mu * (pre_vel - linear_velocity).length()
-	if ball.synergy_bus != null:
-		var loss_mult := ball.synergy_bus.stats.get_stat("smash_speed_loss_mult")
-		if loss_mult < 0.999:
-			var fwd_dir := -ball.get_track_basis().z.normalized()
-			var dv_fwd := pre_vel.dot(fwd_dir) - post_vel.dot(fwd_dir)
-			if dv_fwd > 0.2:
-				var restored := post_vel + fwd_dir * (dv_fwd * (1.0 - clampf(loss_mult, 0.0, 1.0)))
-				var max_spd := pre_vel.length()
-				if restored.length() > max_spd and max_spd > 0.001:
-					restored = restored.normalized() * max_spd
-				ball.linear_velocity = restored
-	if on_ball_physical_impact(impulse_est):
-		var self_pos := global_position if is_inside_tree() else position
-		var saved_pre := ball._saved_velocity_pre_step
-		ball._saved_velocity_pre_step = ball.linear_velocity
-		ball.notify_smash_target(self_pos, 0.0, 0)
-		ball._saved_velocity_pre_step = ball.linear_velocity if ball.linear_velocity.length() > saved_pre.length() else saved_pre
+func _on_body_entered(_body: Node) -> void:
+	# PlayerBall3D owns contact sampling and reward qualification.
+	pass
 
 
 func apply_shockwave(
@@ -249,10 +225,7 @@ func apply_shockwave(
 		_queued_shockwave_dv += clamped_vec.length() / maxf(0.05, mass)
 	if linear_velocity.length() > MAX_SHOCKWAVE_SPEED:
 		linear_velocity = linear_velocity.normalized() * MAX_SHOCKWAVE_SPEED
-	if not has_yielded_smash and impulse_mag >= min_smash_impulse:
-		has_yielded_smash = true
-		if ball != null:
-			if ball.has_method("notify_obstacle_impact"):
-				ball.notify_obstacle_impact(self_pos, chain_depth)
-			else:
-				ball.notify_smash_target(self_pos, 0.0, chain_depth)
+	if ball != null:
+		ball.notify_derived_impact(self, clamped_vec / maxf(0.05, mass), chain_depth)
+	elif not has_meta("environment_displacement_tick"):
+		set_meta("environment_displacement_tick", Engine.get_physics_frames())

@@ -1,6 +1,19 @@
 class_name PhysicsEventContext
 extends RefCounted
 
+var kind := ""
+var physics_tick: int = 0
+var source_kind := "direct"
+var parent_event_id := ""
+var pre_velocity := Vector3.ZERO
+var post_velocity := Vector3.ZERO
+var target_velocity := Vector3.ZERO
+var target_delta_v := 0.0
+var air_time := 0.0
+var contact_snapshot_valid := false
+var rescue_suppressed := false
+var track_up := Vector3.UP
+
 var event_name := ""
 var normal_speed := 0.0
 var root_event_id := ""

@@ -135,6 +135,10 @@ func _instance_record(record: Dictionary, spawn_population: bool) -> void:
 	else:
 		chunk.build_chunk(record.type, record.entry_z)
 	chunk.set_meta("chunk_index", record.index)
+	for i in range(chunk.get_child_count()):
+		var child := chunk.get_child(i)
+		if child is StaticBody3D:
+			child.set_meta("entity_id", "%s:surface:%s" % [record.id, i])
 	_loaded[record.index] = chunk
 	active_chunks.append(chunk)
 	if spawn_population:
