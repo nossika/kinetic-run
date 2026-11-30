@@ -1,6 +1,12 @@
 class_name PhysicsEventContext
 extends RefCounted
 
+var source_node: WeakRef
+var target_position_snapshot: Variant = null
+var owner: WeakRef
+var wave_radius := 0.0
+var wave_impulse := 0.0
+var root_speed := 0.0
 var kind := ""
 var physics_tick: int = 0
 var source_kind := "direct"
@@ -28,7 +34,6 @@ var kinetic_energy: float = 0.0
 var vertical_impact: float = 0.0
 var impact_normal: Vector3 = Vector3.UP
 var world_pos: Vector3 = Vector3.ZERO
-var chain_depth: int = 0
 
 
 static func create(
@@ -38,8 +43,7 @@ static func create(
 	p_mass: float,
 	p_vertical_impact: float = 0.0,
 	p_impact_normal: Vector3 = Vector3.UP,
-	p_world_pos: Vector3 = Vector3.ZERO,
-	p_chain_depth: int = 0
+	p_world_pos: Vector3 = Vector3.ZERO
 ) -> PhysicsEventContext:
 	var ctx := PhysicsEventContext.new()
 	ctx.speed = maxf(0.0, p_speed)
@@ -51,7 +55,6 @@ static func create(
 	ctx.vertical_impact = absf(p_vertical_impact)
 	ctx.impact_normal = p_impact_normal.normalized() if p_impact_normal.length_squared() > 0.0001 else Vector3.UP
 	ctx.world_pos = p_world_pos
-	ctx.chain_depth = maxi(0, p_chain_depth)
 	return ctx
 
 func copy_context() -> PhysicsEventContext:

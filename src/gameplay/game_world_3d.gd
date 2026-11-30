@@ -117,7 +117,8 @@ func _setup_world_nodes() -> void:
 	player_ball.name = "PlayerBall3D"
 	add_child(player_ball)
 	player_ball.setup(synergy_bus)
-	player_ball.synergy_actions_requested.connect(_on_synergy_actions_requested)
+	player_ball.wave_entities_provider = func(): return track_generator.active_entities
+	player_ball.effect_queue.wave_processed.connect(func(ctx): _spawn_vfx_ring(ctx.world_pos, ctx.wave_radius))
 	player_ball.target_smashed.connect(_on_target_smashed)
 	player_ball.effect_receipt.connect(telemetry.record_receipt)
 
@@ -433,7 +434,9 @@ func _on_target_smashed(_world_pos: Vector3) -> void:
 	chase_camera.add_shake(0.22)
 
 
-func _on_barrel_detonated(origin: Vector3, radius: float, force: float, chain_depth: int) -> void:
+func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -> void:
+	var origin := event.world_pos
+	var radius := event.wave_radius
 	if player_ball != null and chase_camera != null:
 		var shake_t := clampf(1.0 - player_ball.global_position.distance_to(origin) / 42.0, 0.0, 1.0)
 		if shake_t > 0.0:
@@ -441,49 +444,10 @@ func _on_barrel_detonated(origin: Vector3, radius: float, force: float, chain_de
 	if player_ball != null and not player_ball.is_respawning:
 		var dist := player_ball.global_position.distance_to(origin)
 		if dist <= radius:
-			var source_id := "blast:%s" % origin
-			for entity in track_generator.active_entities:
-				if is_instance_valid(entity) and entity is ExplosiveBarrel and entity.global_position.distance_squared_to(origin) < 0.001:
-					source_id = PhysicsEventGate.stable_id(entity)
-					break
 			var falloff := clampf(1.0 - dist / (radius * 1.25), 0.35, 1.0)
-			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, source_id, "barrel")
-
-	_execute_shockwave(origin, radius, force, chain_depth)
-
-
-func _on_synergy_actions_requested(actions: Dictionary) -> void:
-	var waves: Array = actions.get("shockwaves", [])
-	for w in waves:
-		var origin: Vector3 = w["origin"]
-		var radius := float(w["radius"])
-		var force := float(w["force"])
-		var depth := int(w["chain_depth"])
-		_execute_shockwave(origin, radius, force, depth)
-
-
-func _execute_shockwave(origin: Vector3, radius: float, force: float, chain_depth: int) -> void:
-	_spawn_vfx_ring(origin, radius)
-	if track_generator == null:
-		return
-	var entities := track_generator.active_entities
-	for i in range(entities.size() - 1, -1, -1):
-		if not is_instance_valid(entities[i]):
-			entities.remove_at(i)
-	var count := entities.size()
-	var snapshot: Array = []
-	snapshot.resize(count)
-	for i in range(count):
-		snapshot[i] = entities[i]
-	for i in range(count):
-		var raw_ent: Variant = snapshot[i]
-		if raw_ent == null or not is_instance_valid(raw_ent):
-			continue
-		var ent := raw_ent as Node3D
-		if ent == null or ent.is_queued_for_deletion():
-			continue
-		if ent.has_method("apply_shockwave"):
-			ent.apply_shockwave(origin, radius, force, chain_depth, player_ball)
+			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, PhysicsEventGate.stable_id(source), "barrel")
+		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel", "source_node": weakref(source),
+			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": event})
 
 
 func _spawn_vfx_ring(origin: Vector3, max_radius: float) -> void:

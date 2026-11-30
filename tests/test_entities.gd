@@ -317,13 +317,13 @@ func _test_shield_brute_rigidbody_and_slime_zone() -> void:
 	var smash_count := {"n": 0}
 	ball.target_smashed.connect(func(_p: Vector3) -> void: smash_count["n"] = int(smash_count["n"]) + 1)
 
-	persist_light.apply_shockwave(Vector3(-3.5, 0.4, -18.5), 6.5, 120.0, 1, ball)
-	persist_light.apply_shockwave(Vector3(-3.5, 0.4, -18.5), 6.5, 120.0, 1, ball)
+	persist_light.apply_shockwave(_wave_context(ball, Vector3(-3.5, 0.4, -18.5)), 120.0)
+	persist_light.apply_shockwave(_wave_context(ball, Vector3(-3.5, 0.4, -18.5)), 120.0)
 	assert_eq(int(smash_count["n"]), 1, "Repeated shockwaves notify ball smash at most once per obstacle")
-	persist_med.apply_shockwave(Vector3(-1.5, 0.4, -18.5), 6.5, 25.0, 1, ball)
-	persist_brute.apply_shockwave(Vector3(1.5, 0.4, -18.5), 6.5, 28.0, 1, ball)
+	persist_med.apply_shockwave(_wave_context(ball, Vector3(-1.5, 0.4, -18.5)), 25.0)
+	persist_brute.apply_shockwave(_wave_context(ball, Vector3(1.5, 0.4, -18.5)), 28.0)
 	if persist_pin != null and persist_pin.has_method("apply_shockwave"):
-		persist_pin.apply_shockwave(Vector3(3.5, 0.4, -18.5), 6.5, 25.0, 1, ball)
+		persist_pin.apply_shockwave(_wave_context(ball, Vector3(3.5, 0.4, -18.5)), 25.0)
 
 	assert_false(persist_brute.get("has_yielded_smash") == true, "Heavy weights never award smash")
 	assert_approx(persist_brute.linear_damp, 0.16, 0.02, "Dislodged ShieldBrute linear_damp is 0.16")
@@ -456,15 +456,17 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	assert_eq(str(barrel.get_meta("weight_label", "")), "1.5kg", "ExplosiveBarrel exposes 1.5kg weight_label")
 
 	var exploded_count := {"n": 0}
-	barrel.barrel_exploded.connect(func(_o: Vector3, _r: float, _f: float, _d: int) -> void: exploded_count["n"] = int(exploded_count["n"]) + 1)
+	barrel.barrel_exploded.connect(func(_event: PhysicsEventContext, _source: ExplosiveBarrel) -> void: exploded_count["n"] = int(exploded_count["n"]) + 1)
 
 	var entities: Array[Node3D] = [barrel, near_crate, near_brute]
+	ball.wave_entities_provider = func(): return entities
+	barrel.barrel_exploded.connect(func(ctx, source): ball.effect_queue.enqueue_wave({"position": ctx.world_pos, "radius": ctx.wave_radius, "impulse_ns": 30.0, "event_context": ctx, "source_node": weakref(source)}))
 	await scene_tree.physics_frame
 	ball.global_position = Vector3(0.0, 0.6, -30.8) # slightly in front (-Z) of barrel
 	ball.linear_velocity = Vector3(0.0, 0.0, -10.0)
 	ball.step_ball(0.016, 0.0)
-	barrel.detonate(ball, entities, 0)
-	barrel.detonate(ball, entities, 0)
+	barrel.detonate(_wave_context(ball, barrel.global_position))
+	barrel.detonate(_wave_context(ball, barrel.global_position))
 	ball.resolve_effects()
 	var post_blast_ball_vz: float = ball.linear_velocity.z
 	await scene_tree.physics_frame
@@ -641,7 +643,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 
 		var mag_iron_wave = factory_script.create_aerial_blocker(Vector3(1.5, 4.2, -27.0), "mag_iron", 0.0)
 		root.add_child(mag_iron_wave)
-		mag_iron_wave.apply_shockwave(Vector3(1.0, 4.0, -26.5), 6.5, 25.0, 1, ball)
+		mag_iron_wave.apply_shockwave(_wave_context(ball, Vector3(1.0, 4.0, -26.5)), 25.0)
 		assert_true(mag_iron_wave.get("is_tethered") == false, "Shockwave untethers mag_iron AerialBlocker")
 		assert_false(mag_iron_wave.get("has_yielded_smash") == true, "Locked iron never awards smash")
 
@@ -776,7 +778,7 @@ func _test_sloped_floor_stability_and_flying_debris_barrel_hit() -> void:
 		assert_true(ball_contact_barrel.is_detonated, "Real PlayerBall3D contact detonates ExplosiveBarrel")
 		var reexplode_count := {"n": 0}
 		ball_contact_barrel.barrel_exploded.connect(
-			func(_o: Vector3, _r: float, _f: float, _d: int) -> void:
+			func(_event: PhysicsEventContext, _source: ExplosiveBarrel) -> void:
 				reexplode_count["n"] = int(reexplode_count["n"]) + 1
 		)
 		ball_contact_barrel.linear_velocity = Vector3.ZERO
@@ -968,7 +970,7 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 	root.add_child(wind_brute)
 	root.add_child(wind_husk)
 	var empty_entities: Array[Node3D] = []
-	wind_husk.detonate(null, empty_entities, 0)
+	wind_husk.detonate()
 	wind_husk.position = Vector3(-3.0, 0.65, -39.0)
 	wind_husk.linear_velocity = Vector3.ZERO
 	wind_husk.angular_velocity = Vector3.ZERO
@@ -1030,3 +1032,10 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 	root.queue_free()
 	await scene_tree.process_frame
 
+
+func _wave_context(ball: PlayerBall3D, origin: Vector3) -> PhysicsEventContext:
+	var ctx := ball.make_event_context(0.0, Vector3.UP, origin)
+	ctx.owner = weakref(ball)
+	ctx.wave_radius = 6.5
+	ctx.root_speed = maxf(10.0, ctx.speed)
+	return ctx

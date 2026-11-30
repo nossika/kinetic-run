@@ -2,7 +2,7 @@ class_name TrackGenerator3D
 extends Node3D
 
 signal finish_crossed
-signal barrel_detonated(origin: Vector3, radius: float, force: float, chain_depth: int)
+signal barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel)
 signal bonus_ring_collected(ring: AerialBonusRing)
 
 const TRACK_SLOPE_PITCH_DEG: float = -11.0
@@ -262,8 +262,8 @@ func _spawn_entity(ent: Node3D) -> void:
 		(ent as AerialBonusRing).ring_collected.connect(_on_bonus_ring_collected)
 
 
-func _on_barrel_exploded(origin: Vector3, radius: float, force: float, chain_depth: int) -> void:
-	barrel_detonated.emit(origin, radius, force, chain_depth)
+func _on_barrel_exploded(event: PhysicsEventContext, source: ExplosiveBarrel) -> void:
+	barrel_detonated.emit(event, source)
 
 
 func mark_consumed(entity: Node3D) -> void:

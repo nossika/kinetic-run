@@ -354,12 +354,11 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 		func(_p: Vector3) -> void:
 			smash_stats["smashed"] = int(smash_stats["smashed"]) + 1
 	)
-	ball_smash.synergy_actions_requested.connect(
-		func(act: Dictionary) -> void:
-			var ws: Array = act.get("shockwaves", [])
-			smash_stats["waves"] = int(smash_stats["waves"]) + ws.size()
-			if ws.size() > 0 and float(smash_stats["first_wave_force"]) <= 0.0:
-				smash_stats["first_wave_force"] = float(ws[0]["force"])
+	ball_smash.effect_queue.wave_processed.connect(
+		func(ctx: PhysicsEventContext) -> void:
+			smash_stats["waves"] = int(smash_stats["waves"]) + 1
+			if float(smash_stats["first_wave_force"]) <= 0.0:
+				smash_stats["first_wave_force"] = ctx.wave_impulse
 	)
 
 	ball_smash.global_position = Vector3(-24.0, 0.55, -8.0)
@@ -439,10 +438,9 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 	)
 
 	var land_waves := {"count": 0}
-	ball.synergy_actions_requested.connect(
-		func(actions: Dictionary) -> void:
-			var ws: Array = actions.get("shockwaves", [])
-			land_waves["count"] = int(land_waves["count"]) + ws.size()
+	ball.effect_queue.wave_processed.connect(
+		func(_ctx: PhysicsEventContext) -> void:
+			land_waves["count"] = int(land_waves["count"]) + 1
 	)
 
 	# Drop ball from high air (Y = 8.4m) onto the Y = 5.0m SkyPlatform
@@ -503,10 +501,9 @@ func _test_sky_platform_landing_and_elevated_control() -> void:
 	await scene_tree.physics_frame
 
 	var bouncy_land_waves := {"count": 0}
-	bouncy_ball.synergy_actions_requested.connect(
-		func(actions: Dictionary) -> void:
-			var ws: Array = actions.get("shockwaves", [])
-			bouncy_land_waves["count"] = int(bouncy_land_waves["count"]) + ws.size()
+	bouncy_ball.effect_queue.wave_processed.connect(
+		func(_ctx: PhysicsEventContext) -> void:
+			bouncy_land_waves["count"] = int(bouncy_land_waves["count"]) + 1
 	)
 
 	bouncy_ball.global_position = sloped_track.to_global(Vector3(0.0, 9.2, -9.5))

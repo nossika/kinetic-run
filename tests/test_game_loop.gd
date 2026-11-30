@@ -494,10 +494,14 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	# Distant barrel detonation (> 42m away) does not shake ChaseCamera3D
 	world.chase_camera._shake_trauma = 0.0
 	var far_origin: Vector3 = world.player_ball.global_position + Vector3(0.0, 0.0, -100.0)
-	world._on_barrel_detonated(far_origin, 6.5, 25.0, 0)
+	var blast_ctx := PhysicsEventContext.new()
+	blast_ctx.world_pos = far_origin
+	blast_ctx.wave_radius = 6.5
+	world._on_barrel_detonated(blast_ctx, barrel_debris)
 	assert_approx(world.chase_camera._shake_trauma, 0.0, 0.0001, "Barrel detonation 100m away (> 42m) adds zero camera shake")
 	var near_origin: Vector3 = world.player_ball.global_position + Vector3(0.0, 0.0, -10.5)
-	world._on_barrel_detonated(near_origin, 6.5, 25.0, 0)
+	blast_ctx.world_pos = near_origin
+	world._on_barrel_detonated(blast_ctx, barrel_debris)
 	assert_gt(world.chase_camera._shake_trauma, 0.25, "Nearby barrel detonation (10.5m) adds distance-attenuated camera shake")
 
 	# 3. RunSummaryPanel returns to START_SCREEN (both same-seed and fresh random seed)

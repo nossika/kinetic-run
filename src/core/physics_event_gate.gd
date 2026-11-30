@@ -12,6 +12,7 @@ var _last_contacts: Dictionary = {}
 var _seen_ticks: Dictionary = {}
 var _rewarded: Dictionary = {}
 var _environment: Dictionary = {}
+var _motion: Dictionary = {}
 
 func begin_level() -> void:
 	time_s = 0.0
@@ -25,8 +26,10 @@ func begin_level() -> void:
 	_seen_ticks.clear()
 	_rewarded.clear()
 	_environment.clear()
+	_motion.clear()
 
 func reset_after_rescue() -> void:
+	_motion.clear()
 	air_time = 0.0
 	stable_ground_time = 0.0
 	_landed = true
@@ -104,18 +107,56 @@ static func stable_id(entity: Node) -> String:
 	return String(entity.get_meta("entity_id", String(entity.get_path()) if entity.is_inside_tree() else entity.name))
 
 static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: RigidBody3D) -> void:
-	if entity.has_meta("environment_displacement_tick") or ("is_dislodged" in entity and entity.is_dislodged):
-		return
-	if state.linear_velocity.length_squared() <= 0.35 and state.angular_velocity.length_squared() <= 0.45:
-		return
+	motion_context(entity)
 	for i in range(state.get_contact_count()):
 		var other := state.get_contact_collider_object(i)
 		if not (other is RigidBody3D) or other is PlayerBall3D:
 			continue
-		if state.get_contact_impulse(i).length_squared() <= 0.000001:
+		var impulse := state.get_contact_impulse(i)
+		if impulse.length_squared() <= 0.000001:
 			continue
-		# Player-owned debris propagation is resolved by the derived event queue.
-		if other.has_meta("player_owned_root"):
-			continue
-		entity.set_meta("environment_displacement_tick", Engine.get_physics_frames())
+		var origin := motion_context(other)
+		if origin != null:
+			var ball = origin.owner.get_ref()
+			ball.queue_debris_contact(entity, impulse / maxf(0.05, entity.mass), origin)
+		elif not entity.has_meta("environment_displacement_tick") and not ("is_dislodged" in entity and entity.is_dislodged):
+			entity.set_meta("environment_displacement_tick", Engine.get_physics_frames())
+
+
+func claim_motion(entity_id: String, root_ctx: PhysicsEventContext, now_s: float) -> void:
+	_motion[entity_id] = {"context": root_ctx.copy_context(), "expires": now_s + 2.0, "slow_since": -1.0}
+
+func get_motion_origin(entity_id: String, now_s: float) -> Dictionary:
+	if not _motion.has(entity_id):
+		return {}
+	if now_s >= float(_motion[entity_id].expires):
+		_motion.erase(entity_id)
+		return {}
+	return _motion[entity_id]
+
+func observe_motion_speed(entity_id: String, speed: float, now_s: float) -> void:
+	var origin := get_motion_origin(entity_id, now_s)
+	if origin.is_empty():
 		return
+	if speed >= 1.0:
+		origin.slow_since = -1.0
+	elif float(origin.slow_since) < 0.0:
+		origin.slow_since = now_s
+	elif now_s - float(origin.slow_since) + 0.000001 >= 0.30:
+		_motion.erase(entity_id)
+
+static func motion_context(entity: Node) -> PhysicsEventContext:
+	if not entity.has_meta("player_owned_root"):
+		return null
+	var ctx: PhysicsEventContext = entity.get_meta("player_owned_root", null)
+	if ctx == null or ctx.owner == null:
+		return null
+	var ball = ctx.owner.get_ref()
+	if not is_instance_valid(ball):
+		return null
+	ball.event_gate.observe_motion_speed(stable_id(entity), entity.linear_velocity.length(), ball.event_gate.time_s)
+	var origin: Dictionary = ball.event_gate.get_motion_origin(stable_id(entity), ball.event_gate.time_s)
+	if origin.is_empty():
+		entity.remove_meta("player_owned_root")
+		return null
+	return origin.context

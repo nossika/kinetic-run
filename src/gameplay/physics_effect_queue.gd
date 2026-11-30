@@ -1,6 +1,12 @@
 class_name PhysicsEffectQueue
 extends RefCounted
 
+signal wave_processed(event: PhysicsEventContext)
+var targets_provider: Callable
+var processed_waves := 0
+var queue_peak := 0
+var radius_clips := 0
+var _waves_this_step := 0
 var _tick := -1
 var _step_applied := 0.0
 var _forward: Array[Dictionary] = []
@@ -11,6 +17,7 @@ func begin_step(tick: int) -> void:
 	if _tick != tick:
 		_tick = tick
 		_step_applied = 0.0
+		_waves_this_step = 0
 
 func enqueue(intent: Dictionary) -> void:
 	var pending := intent.duplicate()
@@ -23,12 +30,72 @@ func enqueue(intent: Dictionary) -> void:
 	if String(pending.get("kind", "")) == "forward":
 		_forward.append(pending)
 	elif String(pending.get("kind", "")) == "wave":
-		_waves.append(pending)
+		enqueue_wave(pending)
 
-func take_waves() -> Array[Dictionary]:
-	var result := _waves.duplicate()
-	_waves.clear()
-	return result
+func enqueue_wave(intent: Dictionary) -> void:
+	var pending := intent.duplicate()
+	if pending.get("event_context") is PhysicsEventContext:
+		pending.event_context = pending.event_context.copy_context()
+	if pending.get("kind", "wave") == "wave" and targets_provider.is_valid():
+		pending["targets"] = _snapshot_targets(targets_provider.call())
+	_waves.append(pending)
+	queue_peak = maxi(queue_peak, _waves.size())
+
+func pending_count() -> int:
+	return _waves.size()
+
+func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budget: int = 64) -> void:
+	while not _waves.is_empty() and _waves_this_step < budget:
+		var intent: Dictionary = _waves.pop_front()
+		_waves_this_step += 1
+		var ctx: PhysicsEventContext = intent.get("event_context", PhysicsEventContext.new())
+		if intent.get("kind", "wave") == "contact":
+			var entity = intent.entity.get_ref()
+			var owner = ctx.owner.get_ref() if ctx.owner != null else null
+			if is_instance_valid(entity) and not entity.is_queued_for_deletion() and is_instance_valid(owner):
+				owner.notify_derived_impact(entity, intent.dv, ctx)
+			else:
+				_cancelled.append({"source_id": "debris", "cancelled_reason": "recycled"})
+			continue
+		processed_waves += 1
+		ctx.world_pos = intent.get("position", ctx.world_pos)
+		var requested := float(intent.get("radius", 0.0))
+		ctx.wave_radius = clampf(requested, 0.0, BalanceConfig.MAX_WAVE_RADIUS)
+		if requested > ctx.wave_radius:
+			radius_clips += 1
+		var source = intent.get("source_node", ctx.source_node)
+		if source is WeakRef:
+			var node = source.get_ref()
+			if not is_instance_valid(node) or node.is_queued_for_deletion():
+				_cancelled.append({"source_id": intent.get("source_id", "wave"), "requested_delta_v": 0.0, "applied_delta_v": 0.0, "clipped_delta_v": 0.0, "cancelled_reason": "recycled"})
+				continue
+		ctx.wave_impulse = float(intent.get("impulse_ns", 0.0))
+		wave_processed.emit(ctx)
+		var targets: Array = intent.targets if intent.has("targets") else _snapshot_targets(active_entities)
+		for target in targets:
+			var entity = target.node.get_ref()
+			if not is_instance_valid(entity) or entity.is_queued_for_deletion():
+				_cancelled.append({"source_id": intent.get("source_id", "wave"), "cancelled_reason": "recycled"})
+				continue
+			if target.id == ctx.entity_id:
+				continue
+			var target_ctx := ctx.copy_context()
+			target_ctx.target_position_snapshot = target.position
+			entity.apply_shockwave(target_ctx, ctx.wave_impulse)
+
+func _snapshot_targets(entities: Array) -> Array:
+	var targets: Array = []
+	var touched := {}
+	for entity in entities:
+		if not is_instance_valid(entity) or entity.is_queued_for_deletion() or not entity.has_method("apply_shockwave"):
+			continue
+		var id := PhysicsEventGate.stable_id(entity)
+		if touched.has(id):
+			continue
+		touched[id] = true
+		targets.append({"id": id, "node": weakref(entity), "position": entity.global_position})
+	targets.sort_custom(func(a, b): return a.id < b.id)
+	return targets
 
 func flush_forward(ball: PlayerBall3D) -> Array[Dictionary]:
 	var receipts: Array[Dictionary] = []

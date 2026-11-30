@@ -1,7 +1,7 @@
 class_name PlayerBall3D
 extends RigidBody3D
 
-signal synergy_actions_requested(actions: Dictionary)
+var wave_entities_provider: Callable
 signal effect_receipt(receipt: Dictionary)
 signal contact_snapshot(context: PhysicsEventContext)
 signal normalized_event(context: PhysicsEventContext)
@@ -100,6 +100,7 @@ func _physics_process(delta: float) -> void:
 
 
 func setup(p_bus: PhysicsSynergyBus) -> void:
+	effect_queue.targets_provider = func(): return wave_entities_provider.call() if wave_entities_provider.is_valid() else []
 	synergy_bus = p_bus
 	continuous_cd = true
 	contact_monitor = true
@@ -627,6 +628,7 @@ func _flush_pending_contact_events() -> void:
 		if collider == null or collider.is_queued_for_deletion():
 			continue
 		var ctx: PhysicsEventContext = raw.context
+		ctx.source_node = weakref(collider)
 		contact_snapshot.emit(ctx)
 		if collider.has_meta("environment_displacement_tick"):
 			event_gate._environment[ctx.entity_id] = int(collider.get_meta("environment_displacement_tick"))
@@ -645,6 +647,8 @@ func _flush_pending_contact_events() -> void:
 				collider.has_yielded_smash = true
 			accepted.append(event)
 		facilities.append(raw)
+		if ctx.kind in ["movable", "heavy"] and ctx.target_delta_v > 0.0:
+			claim_entity_motion(collider, ctx)
 	for event in accepted:
 		_emit_normalized_event(event)
 	for raw in facilities:
@@ -660,6 +664,9 @@ func _flush_pending_contact_events() -> void:
 
 
 func _emit_normalized_event(ctx: PhysicsEventContext) -> void:
+	ctx.owner = weakref(self)
+	if ctx.root_speed <= 0.0:
+		ctx.root_speed = ctx.speed
 	normalized_event.emit(ctx)
 	if ctx.event_name == "smash":
 		target_smashed.emit(ctx.world_pos)
@@ -684,19 +691,39 @@ func _advance_event_support(delta: float) -> void:
 	gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale") if not supported and synergy_bus != null else 1.0
 
 
-func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, chain_depth: int) -> void:
-	var ctx := make_event_context(0.0, _get_track_basis().y, entity.global_position, chain_depth)
+func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
+	ctx.owner = weakref(self)
+	if ctx.root_speed <= 0.0:
+		ctx.root_speed = ctx.speed
+	event_gate.claim_motion(PhysicsEventGate.stable_id(entity), ctx, event_gate.time_s)
+	entity.set_meta("player_owned_root", ctx.copy_context())
+
+func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
+	if is_respawning or _is_paused:
+		return
+	var ctx := origin.copy_context()
+	ctx.mass = mass
+	ctx.source_node = weakref(entity)
+	ctx.target_position_snapshot = null
+	ctx.world_pos = entity.global_position
 	ctx.physics_tick = Engine.get_physics_frames()
 	ctx.entity_id = PhysicsEventGate.stable_id(entity)
 	ctx.source_kind = "derived"
 	ctx.kind = "heavy" if entity is ShieldBrute or (entity is AerialBlocker and entity.blocker_type == "mag_iron") else "movable"
 	ctx.target_delta_v = (velocity_change - _get_track_basis().y * velocity_change.dot(_get_track_basis().y)).length()
-	ctx.speed = minf(ctx.speed, ctx.target_delta_v)
+	ctx.speed = minf(ctx.root_speed, ctx.target_delta_v)
+	if velocity_change.length_squared() > 0.000001:
+		claim_entity_motion(entity, ctx)
 	if entity.has_meta("environment_displacement_tick"):
 		event_gate._environment[ctx.entity_id] = int(entity.get_meta("environment_displacement_tick"))
 	for event in event_gate.observe_contact(ctx):
-		entity.has_yielded_smash = true
+		if "has_yielded_smash" in entity:
+			entity.has_yielded_smash = true
 		_emit_normalized_event(event)
+
+func queue_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
+	effect_queue.enqueue_wave({"kind": "contact", "entity": weakref(entity), "dv": velocity_change, "event_context": origin.copy_context()})
+
 
 
 func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> void:
@@ -796,7 +823,6 @@ func make_event_context(
 	vertical_impact: float = 0.0,
 	normal: Vector3 = Vector3.UP,
 	pos: Vector3 = Vector3.ZERO,
-	chain_depth: int = 0,
 	tilt_deg: float = 0.0
 ) -> PhysicsEventContext:
 	var spd := get_pre_step_speed()
@@ -808,8 +834,7 @@ func make_event_context(
 		mass,
 		vertical_impact,
 		normal,
-		pos,
-		chain_depth
+		pos
 	)
 
 
@@ -834,10 +859,12 @@ func resolve_effects() -> void:
 	if is_respawning or _is_paused:
 		cancel_pending_effects("rescue" if is_respawning else "paused")
 		return
-	for intent in effect_queue.take_waves():
-		var ctx: PhysicsEventContext = intent.event_context
-		synergy_actions_requested.emit({"shockwaves": [{"origin": intent.position, "radius": intent.radius,
-			"force": intent.impulse_ns, "chain_depth": ctx.chain_depth + 1}]})
+	var entities: Array[Node3D] = []
+	if wave_entities_provider.is_valid():
+		entities.assign(wave_entities_provider.call())
+	effect_queue.process_waves(entities, event_gate)
+	for receipt in effect_queue.take_cancelled():
+		effect_receipt.emit(receipt)
 	for receipt in effect_queue.flush_forward(self):
 		effect_receipt.emit(receipt)
 

@@ -1,8 +1,6 @@
 class_name PhysicsSynergyBus
 extends RefCounted
 
-const MAX_CHAIN_DEPTH := 3 # Removed when the breadth-first effect queue replaces legacy dispatch.
-
 var build := BuildState.new()
 var stats: StatSheet:
 	get: return build.stats

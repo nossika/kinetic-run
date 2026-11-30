@@ -1,7 +1,7 @@
 class_name ExplosiveBarrel
 extends RigidBody3D
 
-signal barrel_exploded(origin: Vector3, radius: float, force: float, chain_depth: int)
+signal barrel_exploded(event: PhysicsEventContext, source: ExplosiveBarrel)
 
 const ABYSS_LOCAL_Y: float = -28.0
 const MAX_SHOCKWAVE_SPEED: float = 32.0
@@ -73,6 +73,10 @@ func _ready() -> void:
 		body_entered.connect(_on_body_entered)
 
 
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	PhysicsEventGate.observe_environment_body(state, self)
+
+
 func _physics_process(_delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if not is_detonated and contact_monitor:
@@ -96,8 +100,11 @@ func _on_sensor_body_entered(body: Node) -> void:
 func on_ball_contact(ball: PlayerBall3D) -> void:
 	if is_detonated or ball == null or ball.is_respawning:
 		return
-	var empty_list: Array[Node3D] = []
-	detonate(ball, empty_list, 0)
+	var ctx := ball.make_event_context(0.0, Vector3.UP, global_position)
+	ctx.owner = weakref(ball)
+	ctx.root_speed = ctx.speed
+	ctx.root_event_id = "barrel:%s:%s" % [PhysicsEventGate.stable_id(self), Engine.get_physics_frames()]
+	detonate(ctx)
 
 
 func on_body_contact(body: Node) -> void:
@@ -112,11 +119,12 @@ func on_body_contact(body: Node) -> void:
 		var rel_post := (rb.linear_velocity - linear_velocity).length()
 		var rel_pre := (rb_pre_est - _saved_linear_velocity).length()
 		if maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD:
-			var empty_list: Array[Node3D] = []
-			detonate(null, empty_list, 0)
+			detonate(PhysicsEventGate.motion_context(rb))
 
 
-func detonate(ball: PlayerBall3D, nearby_entities: Array[Node3D], chain_depth: int = 0) -> void:
+func detonate(origin_event: PhysicsEventContext = null) -> void:
+	var event := origin_event.copy_context() if origin_event != null else PhysicsEventContext.new()
+	var ball = event.owner.get_ref() if event.owner != null else null
 	if is_detonated:
 		return
 	is_detonated = true
@@ -148,41 +156,34 @@ func detonate(ball: PlayerBall3D, nearby_entities: Array[Node3D], chain_depth: i
 	_saved_linear_velocity = linear_velocity
 
 	if ball != null and not ball.is_respawning:
-		var ball_pos := ball.global_position if ball.is_inside_tree() else ball.position
-		var dist := ball_pos.distance_to(origin)
+		var ball_pos: Vector3 = ball.global_position if ball.is_inside_tree() else ball.position
+		var dist: float = ball_pos.distance_to(origin)
 		if dist <= BLAST_RADIUS:
 			var falloff := clampf(1.0 - (dist / (BLAST_RADIUS * 1.25)), 0.35, 1.0)
 			# Forward-biased Tailwind explosion boost
 			ball.notify_external_boost(BALL_BLAST_IMPULSE_PER_KG * ball.mass * falloff, origin, PhysicsEventGate.stable_id(self), "barrel")
 
-	if chain_depth < PhysicsSynergyBus.MAX_CHAIN_DEPTH:
-		for ent in nearby_entities:
-			if ent == null or ent == self or not is_instance_valid(ent):
-				continue
-			if ent.has_method("apply_shockwave"):
-				ent.apply_shockwave(origin, BLAST_RADIUS, BLAST_FORCE, chain_depth + 1, ball)
-
-	barrel_exploded.emit(origin, BLAST_RADIUS, BLAST_FORCE, chain_depth + 1)
+	event.world_pos = origin
+	event.wave_radius = BLAST_RADIUS
+	event.entity_id = PhysicsEventGate.stable_id(self)
+	if ball != null:
+		ball.claim_entity_motion(self, event)
+	barrel_exploded.emit(event, self)
 
 
-func apply_shockwave(
-	origin: Vector3,
-	radius: float,
-	force: float,
-	chain_depth: int,
-	ball: PlayerBall3D
-) -> void:
-	var self_pos := global_position if is_inside_tree() else position
+func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
+	var origin := event.world_pos
+	var radius := event.wave_radius
+	var self_pos: Vector3 = event.target_position_snapshot if event.target_position_snapshot is Vector3 else (global_position if is_inside_tree() else position)
 	var dist := self_pos.distance_to(origin)
 	if not is_detonated:
-		if chain_depth < PhysicsSynergyBus.MAX_CHAIN_DEPTH and dist <= radius and force >= 8.0:
-			var empty_list: Array[Node3D] = []
-			detonate(ball, empty_list, chain_depth)
+		if dist <= radius and force >= 8.0:
+			detonate(event)
 		return
 
 	if dist <= 0.25 or dist > radius or force < 4.0:
 		return
-	var falloff := clampf(1.0 - (dist / (radius * 1.15)), 0.25, 1.0)
+	var falloff := clampf(1.0 - dist / maxf(0.001, radius), 0.0, 1.0)
 	var radial := self_pos - origin
 	radial.y = 0.0
 	var dir := radial.normalized() if radial.length_squared() > 0.001 else Vector3(0.25, 0.0, -1.0).normalized()
@@ -190,6 +191,8 @@ func apply_shockwave(
 	var impulse_vec := (dir + up_dir * 0.42).normalized() * (force * 0.85 * falloff)
 	var budget_dv := maxf(0.0, MAX_SHOCKWAVE_SPEED - linear_velocity.length() - _queued_shockwave_dv)
 	var clamped_vec := impulse_vec.limit_length(budget_dv * mass)
+	if impulse_vec.length() > clamped_vec.length() + 0.000001:
+		set_meta("debris_speed_clips", int(get_meta("debris_speed_clips", 0)) + 1)
 	if clamped_vec.length_squared() > 0.0001:
 		apply_impulse(clamped_vec, up_dir * 0.16)
 		_queued_shockwave_dv += clamped_vec.length() / maxf(0.05, mass)
