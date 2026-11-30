@@ -1,6 +1,9 @@
 class_name PlayerBall3D
 extends RigidBody3D
 
+var _loss_contacts: Array[PhysicsEventContext] = []
+var _loss_release_pending := false
+var _loss_settled_tick := -1
 var wave_entities_provider: Callable
 signal effect_receipt(receipt: Dictionary)
 signal contact_snapshot(context: PhysicsEventContext)
@@ -102,6 +105,8 @@ func _physics_process(delta: float) -> void:
 func setup(p_bus: PhysicsSynergyBus) -> void:
 	effect_queue.targets_provider = func(): return wave_entities_provider.call() if wave_entities_provider.is_valid() else []
 	synergy_bus = p_bus
+	if not contact_snapshot.is_connected(_capture_loss_contact):
+		contact_snapshot.connect(_capture_loss_contact)
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 16
@@ -491,6 +496,9 @@ func set_in_slime_zone(inside: bool) -> void:
 
 func reset_for_track(start_pos: Vector3) -> void:
 	cancel_pending_effects("level_changed")
+	if synergy_bus != null:
+		synergy_bus.loss_cell.reset_level()
+	_loss_settled_tick = -1
 	_used_facilities.clear()
 	event_gate.begin_level()
 	_landing_context = null
@@ -664,6 +672,8 @@ func _flush_pending_contact_events() -> void:
 
 
 func _emit_normalized_event(ctx: PhysicsEventContext) -> void:
+	if ctx.event_name in ["land", "rebound"]:
+		_loss_release_pending = true
 	ctx.owner = weakref(self)
 	if ctx.root_speed <= 0.0:
 		ctx.root_speed = ctx.speed
@@ -859,6 +869,7 @@ func resolve_effects() -> void:
 	if is_respawning or _is_paused:
 		cancel_pending_effects("rescue" if is_respawning else "paused")
 		return
+	_settle_loss_cell()
 	var entities: Array[Node3D] = []
 	if wave_entities_provider.is_valid():
 		entities.assign(wave_entities_provider.call())
@@ -869,6 +880,10 @@ func resolve_effects() -> void:
 		effect_receipt.emit(receipt)
 
 func cancel_pending_effects(reason: String) -> void:
+	_loss_contacts.clear()
+	_loss_release_pending = false
+	if synergy_bus != null and reason in ["rescue", "level_changed"]:
+		synergy_bus.loss_cell.reset_rescue()
 	effect_queue.clear(reason)
 	for receipt in effect_queue.take_cancelled():
 		effect_receipt.emit(receipt)
@@ -877,3 +892,24 @@ func cancel_pending_effects(reason: String) -> void:
 func _on_body_entered(_body: Node) -> void:
 	# Physical facts are sampled once by _integrate_forces; signals never award.
 	pass
+
+func _capture_loss_contact(ctx: PhysicsEventContext) -> void:
+	_loss_contacts.append(ctx.copy_context())
+
+func _settle_loss_cell() -> void:
+	if synergy_bus == null:
+		_loss_contacts.clear()
+		_loss_release_pending = false
+		return
+	var cell := synergy_bus.loss_cell
+	cell.set_rank(synergy_bus.get_upgrade_count("loss_cell"))
+	var tick := Engine.get_physics_frames()
+	if _loss_settled_tick != tick:
+		var vf := linear_velocity.dot(-get_track_basis().z.normalized())
+		var delta_v := cell.release_old_balance(vf, mass, _loss_release_pending)
+		if delta_v > 0.0:
+			effect_queue.enqueue({"kind": "forward", "source_id": "loss_cell", "impulse_ns": delta_v * mass, "mass": mass})
+		_loss_settled_tick = tick
+	_loss_release_pending = false
+	cell.charge_contacts(_loss_contacts, mass)
+	_loss_contacts.clear()

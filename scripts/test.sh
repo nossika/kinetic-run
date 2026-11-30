@@ -41,3 +41,8 @@ if rg -q 'SCRIPT ERROR|Parse Error|Failed to load script' build/logs/import-outp
 	exit 1
 fi
 "$GODOT" --headless --fixed-fps 60 --log-file "$PWD/build/logs/tests.log" --path . -s res://tests/run_tests.gd -- "$@"
+
+if rg -q "SCRIPT ERROR|Parse Error|Failed to load script" build/logs/tests.log; then
+	echo "Test run contained a script error; suite completion is invalid." >&2
+	exit 1
+fi
