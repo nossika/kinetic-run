@@ -8,7 +8,7 @@ func run() -> void:
 		telemetry.begin_level(level + 1, 120.0)
 		for event in range(130):
 			telemetry.record_event("ring", str(event))
-		telemetry.record_receipt({"source_id": "ring", "actual_delta_v": 2.0, "capped": true})
+		telemetry.record_receipt({"source_id": "ring", "applied_delta_v": 2.0, "clipped_delta_v": 1.0, "requested_delta_v": 3.0})
 		var report := telemetry.finish_level(false, 30.0, 50.0)
 		telemetry.finish_level(true, 10.0, 120.0)
 		assert_false(report.completed, "Failed attempts remain recorded")

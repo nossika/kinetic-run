@@ -12,11 +12,22 @@ static func is_eligible(def: UpgradeDefinition, build: BuildState) -> bool:
 		return false
 	if not def.requires_capability.is_empty() and not build.has_capability(def.requires_capability):
 		return false
+	if def.id == "wave_lens":
+		var can_expand := false
+		for owned in build._definitions.values():
+			if owned.capabilities.has("emits_wave"):
+				var example := example_for(owned, build.get_level(owned.id), build.stats)
+				if float(example.get("radius", 12.0)) < BalanceConfig.MAX_WAVE_RADIUS - 0.000001:
+					can_expand = true
+		if not can_expand:
+			return false
 	if not def.stat_key.is_empty():
 		return absf(clipped_increment(def, build.stats)) > 0.000001
 	return sqrt(float(rank + 1)) > sqrt(float(rank))
 
 static func works_now(def: UpgradeDefinition, opportunities: Dictionary) -> bool:
+	if def.id in ["heavy_fall", "air_steering"]:
+		return bool(opportunities.get("air", false))
 	if not def.stat_key.is_empty():
 		return true
 	var opportunity := def.event_name

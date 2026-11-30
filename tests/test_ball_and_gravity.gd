@@ -249,26 +249,6 @@ func _test_real_collision_mass_ratio_and_tungsten_synergy() -> void:
 
 	var catalog = catalog_script.new()
 
-	# 0. Verify authoritative notify_obstacle_impact method & non-destructive notify_smash_target delegation
-	var probe_bus = bus_script.new()
-	var probe_ball = ball_script.new()
-	root.add_child(probe_ball)
-	probe_ball.setup(probe_bus)
-	probe_ball.global_position = Vector3(-34.0, 0.55, -2.0)
-	assert_true(
-		probe_ball.has_method("notify_obstacle_impact"),
-		"PlayerBall3D exposes notify_obstacle_impact(target_pos, chain_depth)"
-	)
-	probe_ball._saved_velocity_pre_step = Vector3(0.0, 0.0, -24.0)
-	probe_ball.linear_velocity = Vector3(0.0, 0.0, -7.5)
-	probe_ball.notify_smash_target(Vector3.ZERO, 0.5, 0)
-	assert_approx(
-		probe_ball.linear_velocity.z,
-		-7.5,
-		0.01,
-		"notify_smash_target delegates without overwriting linear_velocity"
-	)
-
 	# 1 & 2. Real Jolt 3D head-on collisions across 500g crate, 2kg crate, 20kg weight, and 3.8kg Tungsten+Giant ball
 	var bus_500g = bus_script.new()
 	var ball_500g = ball_script.new()

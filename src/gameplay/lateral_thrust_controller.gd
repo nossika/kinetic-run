@@ -12,12 +12,12 @@ func reset() -> void:
 	current_axis = 0.0
 
 
-func compute_lateral_accel(input_axis: float, lateral_mult: float = 1.0, is_airborne: bool = false) -> float:
+func compute_lateral_accel(input_axis: float, lateral_mult: float = 1.0, is_airborne: bool = false, air_control: float = AIR_LATERAL_FACTOR) -> float:
 	if absf(input_axis) < 0.01:
 		current_axis = 0.0
 		return 0.0
 	current_axis = clampf(input_axis, -1.0, 1.0)
-	var air_factor := AIR_LATERAL_FACTOR if is_airborne else 1.0
+	var air_factor := clampf(air_control, 0.65, 1.0) if is_airborne else 1.0
 	return current_axis * BASE_LATERAL_ACCEL * maxf(0.0, lateral_mult) * air_factor
 
 

@@ -473,10 +473,12 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	world.track_generator._spawn_entity(barrel_ball)
 	world.player_ball.global_position = world.track_generator.track_local_to_world(Vector3(0.0, 0.7, -21.0))
 	world.player_ball.linear_velocity = -world.track_generator.get_track_root().global_transform.basis.z.normalized() * 10.0
+	var barrel_distance: float = barrel_ball.global_position.distance_to(world.player_ball.global_position)
 	barrel_ball.on_body_contact(world.player_ball)
+	world.player_ball.resolve_effects()
 	var speed_after_ball_blast: float = world.player_ball.linear_velocity.length()
-	assert_gt(speed_after_ball_blast, 22.0, "Ball-triggered barrel blast boosts player_ball forward")
-	assert_lt(speed_after_ball_blast, 30.0, "Ball-triggered barrel blast boosts player_ball exactly once (no double boost)")
+	assert_approx(speed_after_ball_blast, 10.0 + 3.0 * (1.0 - barrel_distance / (ExplosiveBarrel.BLAST_RADIUS * 1.25)), 0.01, "Ball-triggered blast uses the 3m/s base with falloff")
+	assert_lt(speed_after_ball_blast, 13.01, "Ball-triggered barrel blast boosts player_ball exactly once (no double boost)")
 
 	var barrel_debris = TrackEntityFactory.create_explosive_barrel(Vector3(0.0, 0.65, -30.0))
 	var fast_debris = TrackEntityFactory.create_crate(Vector3(0.0, 0.65, -29.0), "light")
@@ -486,7 +488,8 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	world.player_ball.linear_velocity = -world.track_generator.get_track_root().global_transform.basis.z.normalized() * 10.0
 	fast_debris.linear_velocity = Vector3(0.0, 4.0, -15.0)
 	barrel_debris.on_body_contact(fast_debris)
-	assert_gt(world.player_ball.linear_velocity.length(), 20.0, "Debris-triggered barrel blast boosts nearby player_ball")
+	world.player_ball.resolve_effects()
+	assert_gt(world.player_ball.linear_velocity.length(), 12.0, "Debris-triggered barrel gives nearby ball a single distance-scaled base boost")
 
 	# Distant barrel detonation (> 42m away) does not shake ChaseCamera3D
 	world.chase_camera._shake_trauma = 0.0

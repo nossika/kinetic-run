@@ -1,7 +1,7 @@
 class_name PinballBumper
 extends StaticBody3D
 
-const BUMPER_IMPULSE_PER_KG: float = 14.0
+const BUMPER_IMPULSE_PER_KG: float = 2.0
 const BUMPER_COOLDOWN: float = 0.16
 const MIN_RADIAL_KICK_SPEED: float = 8.5
 
@@ -68,7 +68,7 @@ func _bind_ball_contact_fallback() -> void:
 
 
 func _on_ball_body_entered(collided_body: Node, ball: PlayerBall3D) -> void:
-	if collided_body != self or ball == null or ball.is_respawning or ball.has_method("notify_obstacle_impact"):
+	if collided_body != self or ball == null or ball.is_respawning:
 		return
 	interact_with_ball(ball)
 
@@ -99,10 +99,7 @@ func trigger_bumper_bounce(ball: PlayerBall3D, contact_normal: Vector3) -> void:
 	if radial_diff.length_squared() > 0.001 and horiz_n.dot(radial_diff) < 0.0:
 		horiz_n = -horiz_n
 
-	var v_rad := ball.linear_velocity.dot(horiz_n)
-	if v_rad < MIN_RADIAL_KICK_SPEED:
-		ball.linear_velocity += horiz_n * (MIN_RADIAL_KICK_SPEED - v_rad)
-	ball.notify_wall_or_bumper_bounce(horiz_n, self_pos, BUMPER_IMPULSE_PER_KG * ball.mass)
+	ball.notify_external_boost(BUMPER_IMPULSE_PER_KG * ball.mass, self_pos, PhysicsEventGate.stable_id(self), "bumper")
 
 
 func interact_with_ball(ball: PlayerBall3D) -> void:

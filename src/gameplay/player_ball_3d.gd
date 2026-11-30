@@ -2,6 +2,7 @@ class_name PlayerBall3D
 extends RigidBody3D
 
 signal synergy_actions_requested(actions: Dictionary)
+signal effect_receipt(receipt: Dictionary)
 signal contact_snapshot(context: PhysicsEventContext)
 signal normalized_event(context: PhysicsEventContext)
 signal target_smashed(world_pos: Vector3)
@@ -19,6 +20,8 @@ const MIN_OBSTACLE_REBOUND_DV: float = 3.2
 const MIN_RAIL_BOUNCE_DV: float = 0.75
 
 var event_gate := PhysicsEventGate.new()
+var effect_queue := PhysicsEffectQueue.new()
+var _used_facilities: Dictionary = {}
 var _landing_context: PhysicsEventContext
 
 var synergy_bus: PhysicsSynergyBus = null
@@ -43,7 +46,6 @@ var _obstacle_bounce_cooldown: float = 0.0
 var _saved_velocity_pre_step: Vector3 = Vector3.ZERO
 var _pending_contact_events: Array[Dictionary] = []
 var _last_step_physics_frame: int = -1
-var last_external_boost_origin: Vector3 = Vector3(INF, INF, INF)
 var _is_paused: bool = false
 var _paused_freeze: bool = false
 var _paused_linear_vel: Vector3 = Vector3.ZERO
@@ -92,6 +94,7 @@ func _physics_process(delta: float) -> void:
 	_flush_pending_contact_events()
 	if not _is_paused:
 		_advance_event_support(delta)
+		resolve_effects()
 	if not is_respawning and not _is_paused:
 		_saved_velocity_pre_step = linear_velocity
 
@@ -486,6 +489,8 @@ func set_in_slime_zone(inside: bool) -> void:
 
 
 func reset_for_track(start_pos: Vector3) -> void:
+	cancel_pending_effects("level_changed")
+	_used_facilities.clear()
 	event_gate.begin_level()
 	_landing_context = null
 	_is_paused = false
@@ -501,7 +506,6 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_obstacle_bounce_cooldown = 0.0
 	_pending_contact_events.clear()
 	_last_step_physics_frame = -1
-	last_external_boost_origin = Vector3(INF, INF, INF)
 	freeze = false
 	_set_ball_world_pos(start_pos)
 	sync_from_stats()
@@ -660,7 +664,9 @@ func _emit_normalized_event(ctx: PhysicsEventContext) -> void:
 	if ctx.event_name == "smash":
 		target_smashed.emit(ctx.world_pos)
 	if synergy_bus != null:
-		_consume_synergy_actions(synergy_bus._dispatch_event(ctx.event_name, ctx))
+		synergy_bus.runtime_counters[ctx.event_name] = int(synergy_bus.runtime_counters.get(ctx.event_name, 0)) + 1
+		for intent in synergy_bus.handle_event(ctx):
+			effect_queue.enqueue(intent)
 
 
 func _advance_event_support(delta: float) -> void:
@@ -723,6 +729,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	# Check fall below track abyss in track-local coordinates
 	if local_pos.y < safe_floor_y - FALL_Y_OFFSET:
 		is_respawning = true
+		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()
 		_surface_support_timer = 0.0
 		_elevated_landing_impact = false
@@ -766,17 +773,12 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		var extra_accel := (drive_mult - 1.0) * 4.2
 		apply_central_force(Vector3(0.0, 0.0, -extra_accel * mass))
 
-	if synergy_bus != null:
-		var tick_ctx := make_event_context(0.0, track_basis.y, world_pos, 0, thrust_axis)
-		var tick_actions := synergy_bus.on_physics_tick(tick_ctx, delta)
-		_consume_synergy_actions(tick_actions)
-
 	# Low-speed stuck protection
 	if linear_velocity.length() < STUCK_SPEED_THRESHOLD:
 		_stuck_timer += delta
 		if _stuck_timer >= STUCK_DURATION:
 			_stuck_timer = 0.0
-			apply_central_impulse((-track_basis.z) * (4.5 * mass))
+			effect_queue.enqueue({"kind": "forward", "source_id": "stuck_assist", "impulse_ns": 4.5 * mass, "mass": mass})
 	else:
 		_stuck_timer = 0.0
 
@@ -785,6 +787,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	if spd > MAX_SPEED:
 		linear_velocity = linear_velocity * (MAX_SPEED / spd)
 
+	resolve_effects()
 	_saved_velocity_pre_step = linear_velocity
 	_update_hud_ring_indicators(thrust_axis)
 
@@ -797,7 +800,6 @@ func make_event_context(
 	tilt_deg: float = 0.0
 ) -> PhysicsEventContext:
 	var spd := get_pre_step_speed()
-	var stacks := 0
 	var lat_speed := linear_velocity.dot(_get_track_basis().x)
 	return PhysicsEventContext.create(
 		spd,
@@ -807,7 +809,6 @@ func make_event_context(
 		vertical_impact,
 		normal,
 		pos,
-		stacks,
 		chain_depth
 	)
 
@@ -815,49 +816,35 @@ func make_event_context(
 func apply_forward_impulse(impulse_ns: float) -> void:
 	if impulse_ns <= 0.0 or is_respawning:
 		return
-	var delta_v := impulse_ns / maxf(0.1, mass)
-	linear_velocity += (-_get_track_basis().z) * delta_v
-	var spd := linear_velocity.length()
-	if spd > MAX_SPEED:
-		linear_velocity = linear_velocity * (MAX_SPEED / spd)
-	_saved_velocity_pre_step = linear_velocity
+	effect_queue.enqueue({"kind": "forward", "source_id": "external", "impulse_ns": impulse_ns, "mass": mass})
 
+func notify_external_boost(impulse_ns: float, origin: Vector3, entity_id: String = "", source_id: String = "facility") -> void:
+	if is_respawning or _is_paused or impulse_ns <= 0.0:
+		return
+	if not entity_id.is_empty():
+		if _used_facilities.has(entity_id):
+			return
+		_used_facilities[entity_id] = true
+	var multiplier := synergy_bus.stats.get_stat("external_boost_mult") if synergy_bus != null else 1.0
+	effect_queue.enqueue({"kind": "forward", "source_id": source_id, "entity_id": entity_id,
+		"position": origin, "impulse_ns": impulse_ns * multiplier, "mass": mass})
 
-func notify_obstacle_impact(target_pos: Vector3, chain_depth: int = 0) -> void:
-	target_smashed.emit(target_pos)
-	if synergy_bus != null:
-		var ctx := make_event_context(0.0, _get_track_basis().z, target_pos, chain_depth)
-		var actions := synergy_bus.on_smash_target(ctx)
-		_consume_synergy_actions(actions)
+func resolve_effects() -> void:
+	effect_queue.begin_step(Engine.get_physics_frames())
+	if is_respawning or _is_paused:
+		cancel_pending_effects("rescue" if is_respawning else "paused")
+		return
+	for intent in effect_queue.take_waves():
+		var ctx: PhysicsEventContext = intent.event_context
+		synergy_actions_requested.emit({"shockwaves": [{"origin": intent.position, "radius": intent.radius,
+			"force": intent.impulse_ns, "chain_depth": ctx.chain_depth + 1}]})
+	for receipt in effect_queue.flush_forward(self):
+		effect_receipt.emit(receipt)
 
-
-func notify_smash_target(target_pos: Vector3, _base_speed_loss_ratio: float = 0.0, chain_depth: int = 0) -> void:
-	notify_obstacle_impact(target_pos, chain_depth)
-
-
-func notify_wall_or_bumper_bounce(normal: Vector3, contact_pos: Vector3, bonus_forward_impulse: float = 0.0) -> void:
-	if bonus_forward_impulse > 0.0:
-		var ext_mult := synergy_bus.stats.get_stat("external_boost_mult") if synergy_bus != null else 1.0
-		apply_forward_impulse(bonus_forward_impulse * ext_mult)
-
-
-func notify_external_boost(base_forward_impulse: float, origin_pos: Vector3) -> void:
-	last_external_boost_origin = origin_pos
-	var ext_mult := synergy_bus.stats.get_stat("external_boost_mult") if synergy_bus != null else 1.0
-	apply_forward_impulse(base_forward_impulse * ext_mult)
-	if synergy_bus != null:
-		var ctx := make_event_context(0.0, -_get_track_basis().z, origin_pos, 0)
-		var actions := synergy_bus.on_boost_pad(ctx)
-		_consume_synergy_actions(actions)
-
-
-func _consume_synergy_actions(actions: Dictionary) -> void:
-	var fwd_j := float(actions.get("forward_impulse", 0.0))
-	if fwd_j > 0.0:
-		apply_forward_impulse(fwd_j)
-	var waves: Array = actions.get("shockwaves", [])
-	if waves.size() > 0:
-		synergy_actions_requested.emit(actions)
+func cancel_pending_effects(reason: String) -> void:
+	effect_queue.clear(reason)
+	for receipt in effect_queue.take_cancelled():
+		effect_receipt.emit(receipt)
 
 
 func _on_body_entered(_body: Node) -> void:

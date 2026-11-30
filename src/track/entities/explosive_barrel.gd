@@ -7,7 +7,7 @@ const ABYSS_LOCAL_Y: float = -28.0
 const MAX_SHOCKWAVE_SPEED: float = 32.0
 const BLAST_RADIUS: float = 6.5
 const BLAST_FORCE: float = 30.0
-const BALL_BLAST_IMPULSE_PER_KG: float = 16.0
+const BALL_BLAST_IMPULSE_PER_KG: float = 3.0
 const RB_IMPACT_SPEED_THRESHOLD: float = 2.6
 
 var weight_label: String = "1.5kg"
@@ -153,7 +153,7 @@ func detonate(ball: PlayerBall3D, nearby_entities: Array[Node3D], chain_depth: i
 		if dist <= BLAST_RADIUS:
 			var falloff := clampf(1.0 - (dist / (BLAST_RADIUS * 1.25)), 0.35, 1.0)
 			# Forward-biased Tailwind explosion boost
-			ball.notify_external_boost(BALL_BLAST_IMPULSE_PER_KG * ball.mass * falloff, origin)
+			ball.notify_external_boost(BALL_BLAST_IMPULSE_PER_KG * ball.mass * falloff, origin, PhysicsEventGate.stable_id(self), "barrel")
 
 	if chain_depth < PhysicsSynergyBus.MAX_CHAIN_DEPTH:
 		for ent in nearby_entities:

@@ -100,4 +100,4 @@ func interact_with_ball(ball: PlayerBall3D) -> void:
 	if cur_up < UPWARD_LAUNCH_SPEED:
 		ball.linear_velocity += up_dir * (UPWARD_LAUNCH_SPEED - cur_up)
 	var origin := global_position if is_inside_tree() else position
-	ball.notify_external_boost(FORWARD_BOOST_PER_KG * ball.mass, origin)
+	ball.notify_external_boost(FORWARD_BOOST_PER_KG * ball.mass, origin, PhysicsEventGate.stable_id(self), "spring")

@@ -119,6 +119,7 @@ func _setup_world_nodes() -> void:
 	player_ball.setup(synergy_bus)
 	player_ball.synergy_actions_requested.connect(_on_synergy_actions_requested)
 	player_ball.target_smashed.connect(_on_target_smashed)
+	player_ball.effect_receipt.connect(telemetry.record_receipt)
 
 	chase_camera = ChaseCamera3D.new()
 	chase_camera.name = "ChaseCamera3D"
@@ -300,7 +301,7 @@ func simulate_race_step(delta: float) -> void:
 
 	var input_axis := _read_tilt_input()
 	var lat_mult := synergy_bus.stats.get_stat("tilt_lateral_force_mult")
-	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne())
+	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne(), synergy_bus.stats.get_stat("air_control"))
 	player_ball.step_ball(delta, thrust_controller.current_axis, lat_accel)
 
 	var spd := player_ball.linear_velocity.length()
@@ -371,6 +372,7 @@ func _record_level_result(completed: bool) -> void:
 
 func _enter_drafting() -> void:
 	_finish_pending = false
+	player_ball.cancel_pending_effects("level_complete")
 	_record_level_result(true)
 	_set_world_simulation_active(false)
 	game_state = "DRAFTING"
@@ -410,6 +412,7 @@ func continue_without_upgrade() -> void:
 
 
 func _enter_game_over() -> void:
+	player_ball.cancel_pending_effects("timeout")
 	_record_level_result(false)
 	_set_world_simulation_active(false)
 	game_state = "GAME_OVER"
@@ -436,18 +439,16 @@ func _on_barrel_detonated(origin: Vector3, radius: float, force: float, chain_de
 		if shake_t > 0.0:
 			chase_camera.add_shake(0.38 * shake_t)
 	if player_ball != null and not player_ball.is_respawning:
-		var already_boosted := origin.distance_squared_to(player_ball.last_external_boost_origin) <= 0.0001
-		if already_boosted:
-			player_ball.last_external_boost_origin = Vector3(INF, INF, INF)
-		else:
-			var dist := player_ball.global_position.distance_to(origin)
-			if dist <= radius:
-				var falloff := clampf(1.0 - (dist / (radius * 1.25)), 0.35, 1.0)
-				player_ball.notify_external_boost(
-					ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff,
-					origin
-				)
-				player_ball.last_external_boost_origin = Vector3(INF, INF, INF)
+		var dist := player_ball.global_position.distance_to(origin)
+		if dist <= radius:
+			var source_id := "blast:%s" % origin
+			for entity in track_generator.active_entities:
+				if is_instance_valid(entity) and entity is ExplosiveBarrel and entity.global_position.distance_squared_to(origin) < 0.001:
+					source_id = PhysicsEventGate.stable_id(entity)
+					break
+			var falloff := clampf(1.0 - dist / (radius * 1.25), 0.35, 1.0)
+			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, source_id, "barrel")
+
 	_execute_shockwave(origin, radius, force, chain_depth)
 
 

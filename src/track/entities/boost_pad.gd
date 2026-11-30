@@ -1,7 +1,7 @@
 class_name BoostPad
 extends Area3D
 
-const BOOST_IMPULSE_PER_KG: float = 18.0
+const BOOST_IMPULSE_PER_KG: float = 4.0
 var _cooldown: float = 0.0
 
 
@@ -59,4 +59,4 @@ func _on_body_entered(body: Node) -> void:
 func interact_with_ball(ball: PlayerBall3D) -> void:
 	if ball == null or ball.is_respawning:
 		return
-	ball.notify_external_boost(BOOST_IMPULSE_PER_KG * ball.mass, global_position)
+	ball.notify_external_boost(BOOST_IMPULSE_PER_KG * ball.mass, global_position, PhysicsEventGate.stable_id(self), "boost_pad")

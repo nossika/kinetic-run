@@ -28,7 +28,6 @@ var kinetic_energy: float = 0.0
 var vertical_impact: float = 0.0
 var impact_normal: Vector3 = Vector3.UP
 var world_pos: Vector3 = Vector3.ZERO
-var combo_stacks: int = 0
 var chain_depth: int = 0
 
 
@@ -40,7 +39,6 @@ static func create(
 	p_vertical_impact: float = 0.0,
 	p_impact_normal: Vector3 = Vector3.UP,
 	p_world_pos: Vector3 = Vector3.ZERO,
-	p_combo_stacks: int = 0,
 	p_chain_depth: int = 0
 ) -> PhysicsEventContext:
 	var ctx := PhysicsEventContext.new()
@@ -53,6 +51,12 @@ static func create(
 	ctx.vertical_impact = absf(p_vertical_impact)
 	ctx.impact_normal = p_impact_normal.normalized() if p_impact_normal.length_squared() > 0.0001 else Vector3.UP
 	ctx.world_pos = p_world_pos
-	ctx.combo_stacks = maxi(0, p_combo_stacks)
 	ctx.chain_depth = maxi(0, p_chain_depth)
 	return ctx
+
+func copy_context() -> PhysicsEventContext:
+	var result := PhysicsEventContext.new()
+	for property in get_property_list():
+		if int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			result.set(property.name, get(property.name))
+	return result

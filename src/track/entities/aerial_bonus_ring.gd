@@ -3,7 +3,7 @@ extends Area3D
 
 signal ring_collected(ring: AerialBonusRing)
 
-const RING_BOOST_PER_KG: float = 15.0
+const RING_BOOST_PER_KG: float = 2.0
 
 var is_collected: bool = false
 var with_ground_stem: bool = true
@@ -69,6 +69,6 @@ func interact_with_ball(ball: PlayerBall3D) -> void:
 	is_collected = true
 	visible = false
 	var origin := global_position if is_inside_tree() else position
-	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin)
+	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin, PhysicsEventGate.stable_id(self), "ring")
 	ring_collected.emit(self)
 	queue_free()

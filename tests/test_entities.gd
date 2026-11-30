@@ -403,7 +403,8 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	ball.linear_velocity = Vector3(0.0, 0.0, -8.0)
 	ball.step_ball(0.016, 0.0)
 	pad.interact_with_ball(ball)
-	assert_lt(ball.linear_velocity.z, -35.0, "BoostPad + Tailwind Sail strongly accelerates ball along -Z")
+	ball.resolve_effects()
+	assert_approx(ball.linear_velocity.z, -15.0, 0.01, "4m/s pad with rank25 sail applies 7m/s")
 
 	# PinballBumper (anchored fixed StaticBody3D, zero Area3D, group "pinball_bumper", bounce >= 0.90)
 	var bumper = factory_script.create_pinball_bumper(Vector3(1.0, 0.6, -20.0))
@@ -431,8 +432,9 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	ball.step_ball(0.016, 0.0)
 	if bumper.has_method("trigger_bumper_bounce"):
 		bumper.trigger_bumper_bounce(ball, Vector3(-1.0, 0.0, 0.0))
-		assert_true(ball.linear_velocity.x <= -8.49, "trigger_bumper_bounce kicks ball radially along contact_normal (>= 8.5 m/s)")
-		assert_lt(ball.linear_velocity.z, -30.0, "trigger_bumper_bounce + Tailwind Sail strongly boosts ball along -Z")
+		ball.resolve_effects()
+		assert_approx(ball.linear_velocity.x, 2.0, 0.01, "Script never fabricates normal rebound velocity")
+		assert_approx(ball.linear_velocity.z, -13.5, 0.01, "2m/s bumper base boost with rank25 sail")
 		var post_first_vz: float = ball.linear_velocity.z
 		bumper.trigger_bumper_bounce(ball, Vector3(-1.0, 0.0, 0.0))
 		assert_approx(ball.linear_velocity.z, post_first_vz, 0.01, "trigger_bumper_bounce respects 0.16s cooldown")
@@ -463,6 +465,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	ball.step_ball(0.016, 0.0)
 	barrel.detonate(ball, entities, 0)
 	barrel.detonate(ball, entities, 0)
+	ball.resolve_effects()
 	var post_blast_ball_vz: float = ball.linear_velocity.z
 	await scene_tree.physics_frame
 
@@ -484,7 +487,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	assert_gt(near_brute.linear_velocity.length(), 0.5, "Barrel shockwave physically blasts nearby ShieldBrute")
 	assert_eq(near_crate.collision_layer, 1, "Shockwaved CrateObstacle remains on collision_layer == 1")
 	assert_eq(near_brute.collision_layer, 1, "Shockwaved ShieldBrute remains on collision_layer == 1")
-	assert_lt(post_blast_ball_vz, -25.0, "Barrel blast propels ball forward along -Z")
+	assert_approx(post_blast_ball_vz, -10.0 - 3.0 * 1.75 * (1.0 - sqrt(0.8 * 0.8 + 0.05 * 0.05) / (ExplosiveBarrel.BLAST_RADIUS * 1.25)), 0.02, "Barrel applies new 3m/s base with distance falloff and sail")
 
 	# Secondary barrel: ignores self, static floor, and slow RigidBody3D (<= 2.6 m/s); detonates on > 2.6 m/s or ball contact
 	var barrel_impact = factory_script.create_explosive_barrel(Vector3(3.0, 0.65, -35.0))
@@ -535,6 +538,7 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		ball.linear_velocity = Vector3(0.0, -2.0, -8.0)
 		ball.step_ball(0.016, 0.0)
 		spring.interact_with_ball(ball)
+		ball.resolve_effects()
 		assert_gt(ball.linear_velocity.y, 10.0, "SpringPad launches ball upward with vy > 10.0 m/s")
 		assert_lt(ball.linear_velocity.z, -13.0, "SpringPad adds forward -Z boost")
 
@@ -558,10 +562,11 @@ func _test_spring_pad_bonus_ring_and_aerial_blockers() -> void:
 		ball.step_ball(0.016, 0.0)
 		ring.interact_with_ball(ball)
 		ring.interact_with_ball(ball)
+		ball.resolve_effects()
 		assert_true(ring.is_collected, "AerialBonusRing marks is_collected == true")
 		assert_eq(int(collected_state["count"]), 1, "AerialBonusRing emits ring_collected exactly once")
 		assert_eq(int(collected_state["ring_id"]), ring.get_instance_id(), "Ring collection identifies its source")
-		assert_lt(ball.linear_velocity.z, -22.0, "AerialBonusRing strongly boosts forward -Z speed")
+		assert_approx(ball.linear_velocity.z, -12.0, 0.01, "Ring adds exactly 2m/s forward")
 
 	# 3. AerialBlocker: "soft_balloon" (0.25kg "250g", bounce>=0.90) vs "mag_iron" (12kg "12kg") RigidBody3D + deterministic phase
 	var has_blocker := _script_has_method(factory_script, "create_aerial_blocker")
@@ -792,16 +797,19 @@ func _test_sloped_floor_stability_and_flying_debris_barrel_hit() -> void:
 		var live_bumper = factory_script.create_pinball_bumper(Vector3(2.8, 0.65, -36.0))
 		sloped_root.add_child(live_bumper)
 		await scene_tree.physics_frame
+		var bumper_receipts: Array[Dictionary] = []
+		slope_ball.effect_receipt.connect(func(receipt):
+			if receipt.source_id == "bumper":
+				bumper_receipts.append(receipt)
+		)
 		slope_ball.global_position = sloped_root.to_global(Vector3(1.15, 0.55, -36.0))
 		slope_ball.linear_velocity = sloped_root.global_transform.basis.x.normalized() * 9.0 - sloped_root.global_transform.basis.z.normalized() * 6.0
 		for _f in range(8):
 			await scene_tree.physics_frame
 		assert_eq(int(slope_ball.synergy_bus.runtime_counters.get("rebound", 0)), 1, "Real Jolt contact with PinballBumper triggers on_wall_or_bumper_bounce")
-		assert_gt(
-			(-sloped_root.global_transform.basis.z.normalized()).dot(slope_ball.linear_velocity),
-			15.0,
-			"Real Jolt contact with PinballBumper grants forward -Z bumper boost"
-		)
+		assert_eq(bumper_receipts.size(), 1, "Real bumper contact receives one base reward")
+		if not bumper_receipts.is_empty():
+			assert_approx(bumper_receipts[0].applied_delta_v, 2.0, 0.001, "Real bumper contact grants 2m/s base boost")
 	assert_true(is_instance_valid(drop_balloon), "Untethered soft_balloon persists after 90 physics frames")
 	assert_true(is_instance_valid(drop_iron), "Untethered 12kg mag_iron persists on sloped floor after 90 physics frames")
 	if is_instance_valid(drop_iron):
