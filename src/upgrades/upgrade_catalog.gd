@@ -38,7 +38,6 @@ func _physical(id: String, title: String, description: String, tradeoff: String,
 func _event(id: String, title: String, description: String, tradeoff: String, event: String, wave: bool = false) -> void:
 	var def := _add(id, title, description, tradeoff)
 	def.event_name = event
-	def.layer = "converter"
 	if wave:
 		def.capabilities.append("emits_wave")
 

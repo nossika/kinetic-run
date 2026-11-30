@@ -100,7 +100,7 @@ func _build_ui() -> void:
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	sub.text = "修改种子会同步刷新下方 3 颗候选球的 3D 形状、尺寸与涂装  ·  悬停卡片加速滚动，按 [1] [2] [3] 立即发车"
+	sub.text = "种子改变涂装与排列，各球形物理参数固定 · 悬停预览，按 [1] [2] [3] 发车 · 每关30秒"
 	header_vb.add_child(sub)
 
 	var seed_row := HBoxContainer.new()

@@ -120,11 +120,13 @@ func _setup_world_nodes() -> void:
 	player_ball.safe_flight_provider = func(): return track_generator.has_safe_flight_region(track_generator.world_to_track_local(player_ball.global_position))
 	player_ball.respawn_state_changed.connect(func(active):
 		if active:
-			track_generator.clear_temporary_rings())
+			track_generator.clear_temporary_rings()
+			telemetry.record_event("fall", "player"))
 	player_ball.wave_entities_provider = func(): return track_generator.active_entities
 	player_ball.effect_queue.wave_processed.connect(func(ctx): _spawn_vfx_ring(ctx.world_pos, ctx.wave_radius))
 	player_ball.target_smashed.connect(_on_target_smashed)
 	player_ball.effect_receipt.connect(telemetry.record_receipt)
+	player_ball.normalized_event.connect(func(ctx): telemetry.record_event(ctx.event_name, ctx.entity_id))
 
 	chase_camera = ChaseCamera3D.new()
 	chase_camera.name = "ChaseCamera3D"
@@ -148,6 +150,7 @@ func _setup_ui_layer() -> void:
 
 	draft_panel = UpgradeDraftPanel.new()
 	draft_panel.upgrade_chosen.connect(select_draft_upgrade)
+	draft_panel.continue_requested.connect(continue_without_upgrade)
 	canvas.add_child(draft_panel)
 
 	summary_panel = RunSummaryPanel.new()
@@ -396,7 +399,11 @@ func _enter_drafting() -> void:
 		LevelPlan.create(run_state.current_level + 1, run_state.run_seed).get_opportunities()
 	)
 	_refresh_hud()
-	draft_panel.show_choices(run_state.current_level, current_draft_choices)
+	var previews: Array[Dictionary] = []
+	var next_plan := LevelPlan.create(run_state.current_level + 1, run_state.run_seed)
+	for def in current_draft_choices:
+		previews.append(UpgradeEffects.preview(def, synergy_bus.build, next_plan.get_opportunities()))
+	draft_panel.show_choices(run_state.current_level, previews, next_plan.total_length, telemetry.current)
 
 
 func select_draft_upgrade(choice_index: int) -> void:
@@ -427,7 +434,7 @@ func _enter_game_over() -> void:
 	player_ball.clear_thrust_indicators()
 	player_ball.set_paused(true)
 	_refresh_hud()
-	summary_panel.show_summary(run_state, _format_build_summary())
+	summary_panel.show_summary(run_state, synergy_bus.build, telemetry.history)
 
 
 func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
@@ -504,20 +511,12 @@ func _refresh_hud() -> void:
 	if hud_overlay == null:
 		return
 	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
-	var progress := clampf(absf(minf(0.0, local_pos.z)) / maxf(1.0, track_generator.total_length), 0.0, 1.0)
-	hud_overlay.update_hud(
-		run_state.current_level,
-		run_state.time_remaining,
-		player_ball.linear_velocity.length(),
-		player_ball.mass,
-		progress,
-		0,
-		1.0,
-		player_ball.is_respawning,
-		_format_build_summary(),
-		run_state.seed_text,
-		thrust_controller.current_axis
-	)
+	var progress := clampf(BalanceConfig.START_Z - local_pos.z, 0.0, track_generator.total_length)
+	var report := telemetry.current.duplicate()
+	report.merge({"length_m": track_generator.total_length, "speed_mps": player_ball.linear_velocity.length(),
+		"energy_j": synergy_bus.loss_cell.energy_j, "capacity_j": synergy_bus.loss_cell.capacity_j,
+		"respawning": player_ball.is_respawning}, true)
+	hud_overlay.update_from_state(run_state, synergy_bus.build, report, progress, thrust_controller.current_axis)
 
 
 func _format_build_summary() -> String:

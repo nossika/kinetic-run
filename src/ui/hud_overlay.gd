@@ -4,8 +4,10 @@ extends Control
 var _timer_label: Label = null
 var _level_label: Label = null
 var _speed_label: Label = null
-var _momentum_label: Label = null
-var _overload_label: Label = null
+var _mass_label: Label = null
+var _cell_label: Label = null
+var _cell_bar: ProgressBar
+var _event_label: Label
 var _progress_bar: ProgressBar = null
 var _respawn_pill: PanelContainer = null
 var _respawn_banner: Label = null
@@ -96,7 +98,7 @@ func _build_layout() -> void:
 	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_level_label.add_theme_font_size_override("font_size", 15)
 	_level_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	_level_label.text = "给我滚  ·  第 1 关  |  剩余距离 130 m"
+	_level_label.text = "给我滚  ·  第 1 关  |  剩余距离 120 m"
 	top_vbox.add_child(_level_label)
 
 	var timer_thrust_row := HBoxContainer.new()
@@ -196,7 +198,7 @@ func _build_layout() -> void:
 	root_vbox.add_child(bottom_row)
 
 	var build_panel := PanelContainer.new()
-	build_panel.custom_minimum_size = Vector2(510.0, 0.0)
+	build_panel.custom_minimum_size = Vector2(560.0, 0.0)
 	build_panel.size_flags_vertical = Control.SIZE_SHRINK_END
 	build_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	build_panel.add_theme_stylebox_override(
@@ -213,7 +215,7 @@ func _build_layout() -> void:
 	_controls_hint = Label.new()
 	_controls_hint.add_theme_font_size_override("font_size", 14)
 	_controls_hint.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	_controls_hint.text = "操控：按住 [A / ←] 左推  ·  [D / →] 右推（松手即停 · 可借斜坡与弹簧跃向云台）"
+	_controls_hint.text = "按住 A / ← 左推 · D / → 右推 · 松手停止侧推"
 	b_vbox.add_child(_controls_hint)
 
 	_upgrades_label = Label.new()
@@ -255,19 +257,28 @@ func _build_layout() -> void:
 	_speed_label.text = "0 km/h"
 	sp_vbox.add_child(_speed_label)
 
-	_momentum_label = Label.new()
-	_momentum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_momentum_label.add_theme_font_size_override("font_size", 14)
-	_momentum_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	_momentum_label.text = "动量 P: 0.0  |  ● 1.5 kg"
-	sp_vbox.add_child(_momentum_label)
+	_mass_label = Label.new()
+	_mass_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_mass_label.add_theme_font_size_override("font_size", 14)
+	_mass_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
+	_mass_label.text = "● 1.5 kg"
+	sp_vbox.add_child(_mass_label)
 
-	_overload_label = Label.new()
-	_overload_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_overload_label.add_theme_font_size_override("font_size", 14)
-	_overload_label.add_theme_color_override("font_color", UiTheme.AMBER_ACCENT)
-	_overload_label.text = "冲量乘区: x1.00"
-	sp_vbox.add_child(_overload_label)
+	_cell_label = Label.new()
+	_cell_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cell_label.add_theme_font_size_override("font_size", 14)
+	_cell_label.add_theme_color_override("font_color", UiTheme.AMBER_ACCENT)
+	_cell_label.text = "储能 0.0 / 60.0 J"
+	sp_vbox.add_child(_cell_label)
+	_cell_bar = ProgressBar.new()
+	_cell_bar.show_percentage = false
+	_cell_bar.custom_minimum_size.y = 10
+	sp_vbox.add_child(_cell_bar)
+	_event_label = Label.new()
+	_event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_event_label.add_theme_font_size_override("font_size", 14)
+	_event_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
+	sp_vbox.add_child(_event_label)
 
 
 func update_thrust_indicators(thrust_axis: float) -> void:
@@ -295,45 +306,27 @@ func update_thrust_indicators(thrust_axis: float) -> void:
 	)
 
 
-func update_hud(
-	level: int,
-	time_left: float,
-	speed_mps: float,
-	mass_kg: float,
-	progress_ratio: float,
-	overload_stacks: int,
-	impulse_mult: float,
-	respawning: bool,
-	upgrade_summary: String,
-	seed_text: String = "",
-	thrust_axis: float = 0.0
-) -> void:
+func update_from_state(run: RunState, build: BuildState, report: Dictionary, progress_m: float, thrust_axis: float) -> void:
 	if _timer_label == null:
 		return
-	_level_label.text = "给我滚  ·  第 %d 关  |  剩余距离 %d m" % [
-		level,
-		maxi(0, int(round((1.0 - clampf(progress_ratio, 0.0, 1.0)) * RunState.target_length_for_level(level))))
-	]
-	_timer_label.text = "%0.2f s" % time_left
-	if time_left <= 8.0:
-		_timer_label.add_theme_color_override("font_color", UiTheme.CORAL_ALERT)
-	else:
-		_timer_label.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
-
-	if seed_text != "" and _seed_label != null:
-		_seed_label.text = "种子: %s" % seed_text
-
+	var length := float(report.get("length_m", RunState.target_length_for_level(run.current_level)))
+	_level_label.text = "给我滚 · 第%d关 | 剩余距离 %.0f m" % [run.current_level, maxf(0.0, length - progress_m)]
+	_timer_label.text = "%.2f s" % run.time_remaining
+	_timer_label.add_theme_color_override("font_color", UiTheme.CORAL_ALERT if run.time_remaining <= 8 else UiTheme.INK_PRIMARY)
+	_seed_label.text = "种子: %s" % run.seed_text
+	var respawning := bool(report.get("respawning", false))
 	update_thrust_indicators(0.0 if respawning else thrust_axis)
-
-	_progress_bar.value = clampf(progress_ratio, 0.0, 1.0) * 100.0
-	_speed_label.text = "%d km/h" % int(round(speed_mps * 3.6))
-	_momentum_label.text = "动量 P: %0.1f  |  ● %0.1f kg" % [speed_mps * mass_kg, mass_kg]
-	if overload_stacks > 0:
-		_overload_label.text = "过载 %d 层  |  冲量乘区 x%0.2f" % [overload_stacks, impulse_mult]
-	else:
-		_overload_label.text = "冲量乘区: x%0.2f" % impulse_mult
-
-	if _respawn_pill != null:
-		_respawn_pill.visible = respawning
+	_progress_bar.value = clampf(progress_m / maxf(1.0, length), 0.0, 1.0) * 100.0
+	_speed_label.text = "%.1f m/s" % float(report.get("speed_mps", 0.0))
+	_mass_label.text = "● %.2f kg" % build.stats.get_stat("mass")
+	var owns_cell := build.get_level("loss_cell") > 0
+	_cell_label.visible = owns_cell
+	_cell_bar.visible = owns_cell
+	_cell_label.text = "储能 %.1f / %.1f J" % [report.get("energy_j", 0.0), report.get("capacity_j", 0.0)]
+	_cell_bar.max_value = maxf(1.0, float(report.get("capacity_j", 0.0)))
+	_cell_bar.value = float(report.get("energy_j", 0.0))
+	var events: Dictionary = report.get("events", {})
+	_event_label.text = "本关破障 ×%d · 坠落 %d次" % [events.get("smash", 0), events.get("fall", 0)]
+	_respawn_pill.visible = respawning
 	_respawn_banner.visible = respawning
-	_upgrades_label.text = upgrade_summary
+	_upgrades_label.text = "当前构筑：" + UpgradeEffects.build_summary(build, 3)

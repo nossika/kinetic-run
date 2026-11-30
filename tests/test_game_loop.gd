@@ -407,7 +407,7 @@ func _test_deterministic_seed_across_levels_and_legendary_exclusion() -> void:
 	# Pick two different stackable upgrades on Level 1 (e.g. first stackable vs second stackable)
 	var stackable_indices: Array[int] = []
 	for idx in range(world_a.current_draft_choices.size()):
-		if world_a.current_draft_choices[idx].stackable:
+		if world_a.current_draft_choices[idx].max_rank != 1:
 			stackable_indices.append(idx)
 	assert_true(stackable_indices.size() >= 2, "Level 1 draft offers at least 2 stackable cards")
 	var pick_a := stackable_indices[0] if stackable_indices.size() >= 1 else 0

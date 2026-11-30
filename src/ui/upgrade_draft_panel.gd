@@ -2,215 +2,166 @@ class_name UpgradeDraftPanel
 extends Control
 
 signal upgrade_chosen(index: int)
+signal continue_requested
 
-var _choices: Array[UpgradeDefinition] = []
-var _selected_idx: int = 0
+var _choices: Array[Dictionary] = []
+var _selected_idx := 0
+var details_open := false
 var _card_panels: Array[PanelContainer] = []
-var _title_label: Label = null
-var _cards_hbox: HBoxContainer = null
-
+var _detail_boxes: Array[Control] = []
+var _title_label: Label
+var _report_label: Label
+var _cards_hbox: HBoxContainer
+var _continue_button: Button
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = UiTheme.build_theme()
 	visible = false
-	_build_ui()
-
-
-func _build_ui() -> void:
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.20, 0.14, 0.10, 0.56)
+	backdrop.color = Color(0.20, 0.14, 0.10, 0.66)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
 	var center := CenterContainer.new()
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-	var main_vbox := VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 18)
-	center.add_child(main_vbox)
-
-	var header_pill := PanelContainer.new()
-	header_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	header_pill.add_theme_stylebox_override(
-		"panel",
-		UiTheme.make_storybook_card_style(
-			UiTheme.CREAM_ELEVATED,
-			Color(0.58, 0.80, 0.68, 0.94),
-			22,
-			2
-		)
-	)
-	main_vbox.add_child(header_pill)
-
-	var header_vbox := VBoxContainer.new()
-	header_vbox.add_theme_constant_override("separation", 4)
-	header_pill.add_child(header_vbox)
-
-	_title_label = Label.new()
+	var main := VBoxContainer.new()
+	main.custom_minimum_size.x = 1090
+	main.add_theme_constant_override("separation", 14)
+	center.add_child(main)
+	var header := PanelContainer.new()
+	header.add_theme_stylebox_override("panel", UiTheme.make_storybook_card_style(UiTheme.CREAM_ELEVATED, UiTheme.SAGE_ACCENT, 20, 2))
+	main.add_child(header)
+	var hv := VBoxContainer.new()
+	header.add_child(hv)
+	_title_label = _label("", 25)
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title_label.add_theme_font_size_override("font_size", 28)
-	_title_label.add_theme_color_override("font_color", UiTheme.SAGE_ACCENT)
-	_title_label.text = "冲线成功！选择 1 项物理原子强化"
-	header_vbox.add_child(_title_label)
-
-	var sub_hint := Label.new()
-	sub_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub_hint.add_theme_font_size_override("font_size", 15)
-	sub_hint.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	sub_hint.text = "按 [A/D] 或 [←/→] 切换卡片，[空格/回车] 确认，或直接按 [1 / 2 / 3] / 鼠标点击"
-	header_vbox.add_child(sub_hint)
-
+	hv.add_child(_title_label)
+	_report_label = _label("", 15)
+	_report_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hv.add_child(_report_label)
 	_cards_hbox = HBoxContainer.new()
 	_cards_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cards_hbox.add_theme_constant_override("separation", 22)
-	main_vbox.add_child(_cards_hbox)
+	_cards_hbox.add_theme_constant_override("separation", 18)
+	main.add_child(_cards_hbox)
+	var hint := _label("← / → 切换  ·  回车选择  ·  1 / 2 / 3 快选  ·  F1 查看数值详情", 14)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", UiTheme.CREAM_ELEVATED)
+	main.add_child(hint)
+	_continue_button = Button.new()
+	_continue_button.text = "不选强化，继续下一关"
+	_continue_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_continue_button.pressed.connect(_continue)
+	main.add_child(_continue_button)
 
+func _label(text: String, font_size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
+	return label
 
-func show_choices(cleared_level: int, choices: Array[UpgradeDefinition]) -> void:
-	_choices = choices
+func show_choices(cleared_level: int, previews: Array[Dictionary], next_length_m: float, report: Dictionary) -> void:
+	_choices = previews
 	_selected_idx = 0
+	details_open = false
 	visible = true
-	if _title_label != null:
-		_title_label.text = "第 %d 关突破！选择 1 项物理原子强化（下一关 %d m）" % [
-			cleared_level,
-			int(RunState.target_length_for_level(cleared_level + 1))
-		]
+	_title_label.text = "第%d关突破 · 选择一项强化" % cleared_level
+	_report_label.text = "下一关 %.0fm / 30秒  ·  本关剩余 %.1fs  ·  坠落 %d次" % [next_length_m, report.get("remaining_s", 0.0), report.get("falls", 0)]
+	_continue_button.visible = _choices.size() < 3
 	_rebuild_cards()
 
-
 func _rebuild_cards() -> void:
-	if _cards_hbox == null:
-		return
 	for child in _cards_hbox.get_children():
+		_cards_hbox.remove_child(child)
 		child.queue_free()
 	_card_panels.clear()
-
+	_detail_boxes.clear()
 	for idx in range(_choices.size()):
-		var def := _choices[idx]
+		var preview := _choices[idx]
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(332.0, 270.0)
+		card.custom_minimum_size = Vector2(342, 350)
 		_cards_hbox.add_child(card)
 		_card_panels.append(card)
-
-		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 10)
-		card.add_child(vb)
-
-		var badge := Label.new()
-		badge.text = "[%d] %s  ·  %s" % [idx + 1, _rarity_text(def.rarity), _layer_text(def.layer)]
-		badge.add_theme_font_size_override("font_size", 14)
-		badge.add_theme_color_override("font_color", _rarity_ink_color(def.rarity))
-		vb.add_child(badge)
-
-		var name_lbl := Label.new()
-		name_lbl.text = def.title
-		name_lbl.add_theme_font_size_override("font_size", 24)
-		name_lbl.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
-		vb.add_child(name_lbl)
-
-		var desc_lbl := Label.new()
-		desc_lbl.text = def.description
-		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		desc_lbl.add_theme_font_size_override("font_size", 16)
-		desc_lbl.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-		vb.add_child(desc_lbl)
-
-		var pick_btn := Button.new()
-		pick_btn.text = "装载此强化"
-		pick_btn.custom_minimum_size = Vector2(0.0, 42.0)
-		var captured := idx
-		pick_btn.pressed.connect(func() -> void: _confirm(captured))
-		vb.add_child(pick_btn)
-
+		var body := VBoxContainer.new()
+		body.custom_minimum_size.x = 300
+		body.add_theme_constant_override("separation", 9)
+		card.add_child(body)
+		body.add_child(_label("[%d]  Lv.%d → Lv.%d" % [idx + 1, preview.level_before, preview.level_after], 15))
+		body.add_child(_label(preview.title, 25))
+		body.add_child(_label("\n".join(preview.primary_lines), 18))
+		var comparison := _label("\n".join(preview.get("comparison_lines", [])), 15)
+		comparison.add_theme_color_override("font_color", UiTheme.SAGE_ACCENT)
+		body.add_child(comparison)
+		var cost := _label("代价 / 条件：" + preview.tradeoff, 15)
+		cost.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body.add_child(cost)
+		var details := ScrollContainer.new()
+		details.custom_minimum_size.y = 92
+		details.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		details.visible = details_open
+		body.add_child(details)
+		_detail_boxes.append(details)
+		var history: Array = preview.get("history_lines", [])
+		var detail_text := "当前路线有对应机会" if preview.works_now else "需要主动创造条件；当前路线不保证触发"
+		if not history.is_empty():
+			detail_text += "\n已选实际增量：\n" + "\n".join(history)
+		detail_text += "\n额外自推合计最多45m/s/步，总速度保护85m/s；实际裁剪计入关卡报告。"
+		var detail_label := _label(detail_text, 13)
+		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		details.add_child(detail_label)
+		var detail_button := Button.new()
+		detail_button.text = "数值详情 · F1"
+		detail_button.flat = true
+		detail_button.pressed.connect(toggle_details)
+		body.add_child(detail_button)
+		var pick := Button.new()
+		pick.text = "选择「%s」" % preview.title
+		pick.disabled = not preview.eligible
+		pick.custom_minimum_size.y = 42
+		pick.pressed.connect(_confirm.bind(idx))
+		body.add_child(pick)
 	_refresh_selection_highlight()
 
+func toggle_details() -> void:
+	details_open = not details_open
+	for box in _detail_boxes:
+		box.visible = details_open
 
 func _refresh_selection_highlight() -> void:
 	for i in range(_card_panels.size()):
-		var def := _choices[i]
-		var base_border := _rarity_border_color(def.rarity)
-		var is_sel := (i == _selected_idx)
-		var bg := Color(1.0, 0.98, 0.93, 0.99) if is_sel else Color(0.96, 0.92, 0.85, 0.95)
-		var bw := 4 if is_sel else 2
-		_card_panels[i].add_theme_stylebox_override(
-			"panel",
-			UiTheme.make_storybook_card_style(bg, base_border, 20, bw)
-		)
-
+		_card_panels[i].add_theme_stylebox_override("panel", UiTheme.make_storybook_card_style(
+			UiTheme.CREAM_ELEVATED if i == _selected_idx else UiTheme.CREAM_BG,
+			UiTheme.SAGE_ACCENT if i == _selected_idx else UiTheme.WALNUT_BORDER, 20, 4 if i == _selected_idx else 2))
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible or _choices.is_empty():
+	if not visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		var k := (event as InputEventKey).keycode
-		var pk := (event as InputEventKey).physical_keycode
-		if k == KEY_LEFT or pk == KEY_A:
-			_selected_idx = (_selected_idx - 1 + _choices.size()) % _choices.size()
-			_refresh_selection_highlight()
-			accept_event()
-		elif k == KEY_RIGHT or pk == KEY_D:
-			_selected_idx = (_selected_idx + 1) % _choices.size()
-			_refresh_selection_highlight()
-			accept_event()
-		elif k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
+	var key: int = event.keycode
+	if key == KEY_F1:
+		toggle_details()
+	elif key in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if _choices.is_empty():
+			_continue()
+		else:
 			_confirm(_selected_idx)
-			accept_event()
-		elif k == KEY_1 and _choices.size() >= 1:
-			_confirm(0)
-			accept_event()
-		elif k == KEY_2 and _choices.size() >= 2:
-			_confirm(1)
-			accept_event()
-		elif k == KEY_3 and _choices.size() >= 3:
-			_confirm(2)
-			accept_event()
+	elif not _choices.is_empty() and (key in [KEY_LEFT, KEY_RIGHT] or event.physical_keycode in [KEY_A, KEY_D]):
+		var direction := -1 if key == KEY_LEFT or event.physical_keycode == KEY_A else 1
+		_selected_idx = posmod(_selected_idx + direction, _choices.size())
+		_refresh_selection_highlight()
+	elif key >= KEY_1 and key <= KEY_3:
+		_confirm(key - KEY_1)
+	else:
+		return
+	accept_event()
 
-
-func _confirm(idx: int) -> void:
-	if idx < 0 or idx >= _choices.size():
+func _confirm(index: int) -> void:
+	if index < 0 or index >= _choices.size() or not _choices[index].eligible:
 		return
 	visible = false
-	upgrade_chosen.emit(idx)
+	upgrade_chosen.emit(index)
 
-
-static func _rarity_text(rarity: String) -> String:
-	match rarity:
-		"rare":
-			return "稀有"
-		"legendary":
-			return "传奇"
-		_:
-			return "普通"
-
-
-static func _layer_text(layer: String) -> String:
-	match layer:
-		"converter":
-			return "物理转化器"
-		"rule_breaker":
-			return "规则与乘区放大器"
-		_:
-			return "底盘常数"
-
-
-static func _rarity_border_color(rarity: String) -> Color:
-	match rarity:
-		"rare":
-			return Color(0.42, 0.68, 0.86)
-		"legendary":
-			return Color(0.88, 0.60, 0.24)
-		_:
-			return Color(0.72, 0.62, 0.50)
-
-
-static func _rarity_ink_color(rarity: String) -> Color:
-	match rarity:
-		"rare":
-			return Color(0.22, 0.48, 0.68)
-		"legendary":
-			return Color(0.76, 0.44, 0.12)
-		_:
-			return Color(0.50, 0.40, 0.30)
+func _continue() -> void:
+	visible = false
+	continue_requested.emit()

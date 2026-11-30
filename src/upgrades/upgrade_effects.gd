@@ -47,8 +47,8 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 	var deltas := {}
 	var lines: Array[String] = []
 	var reason := "" if eligible else ("需要发波能力" if not def.requires_capability.is_empty() and not build.has_capability(def.requires_capability) else "已达当前上限")
+	var clone := build.copy_state()
 	if eligible:
-		var clone := build.copy_state()
 		clone.apply_upgrade(def)
 		for key in StatSheet.STAT_DEFS:
 			var difference := clone.stats.get_stat(key) - build.stats.get_stat(key)
@@ -57,11 +57,17 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 				lines.append("%s：%.2f → %.2f" % [stat_label(key), build.stats.get_stat(key), clone.stats.get_stat(key)])
 	if lines.is_empty():
 		lines.append(def.description)
-	var example := example_for(def, before + 1, build.stats)
+	var example := example_for(def, before + int(eligible), clone.stats)
+	var comparisons := comparison_lines(def, build, clone)
+	var history_lines: Array[String] = []
+	for item in build.history:
+		if item.id == def.id and not item.actual_stat_deltas.is_empty():
+			for key in item.actual_stat_deltas:
+				history_lines.append("%s 实际 %+0.2f" % [stat_label(key), float(item.actual_stat_deltas[key])])
 	return {"id": def.id, "title": def.title, "level_before": before, "level_after": before + int(eligible),
 		"eligible": eligible, "reason": reason, "actual_stat_deltas": deltas, "primary_lines": lines,
 		"tradeoff": def.tradeoff, "example": example, "capabilities": def.capabilities.duplicate(),
-		"works_now": works_now(def, opportunities)}
+		"works_now": works_now(def, opportunities), "comparison_lines": comparisons, "history_lines": history_lines}
 
 static func stat_label(key: String) -> String:
 	return {"mass": "质量 kg", "radius": "半径 m", "bounce": "弹性", "linear_damp": "阻尼",
@@ -102,3 +108,49 @@ static func evaluate_event(def: UpgradeDefinition, rank: int, ctx: PhysicsEventC
 		"root_event_id": ctx.root_event_id, "entity_id": ctx.entity_id, "impulse_ns": impulse,
 		"position": ctx.world_pos, "radius": minf(BalanceConfig.MAX_WAVE_RADIUS, radius * stats.get_stat("shockwave_radius_mult")), "event_context": ctx})
 	return result
+
+static func comparison_lines(def: UpgradeDefinition, before: BuildState, after: BuildState) -> Array[String]:
+	var lines: Array[String] = []
+	var a := before.get_level(def.id)
+	var b := after.get_level(def.id)
+	if def.stat_key == "mass":
+		lines.append("示例 · 固定6N·s前推：%.2f → %.2f m/s" % [6.0 / before.stats.get_stat("mass"), 6.0 / after.stats.get_stat("mass")])
+	elif not def.event_name.is_empty():
+		var old := example_for(def, a, before.stats)
+		var new := example_for(def, b, after.stats)
+		if new.get("kind", "") == "wave":
+			lines.append("示例 · 对外冲量 %.2f → %.2f N·s；范围 %.1fm" % [old.get("impulse_ns", 0.0), new.impulse_ns, new.radius])
+		else:
+			lines.append("示例 · 前向提速 %.2f → %.2f m/s" % [old.get("delta_v", 0.0), new.get("delta_v", 0.0)])
+		lines.append({"land": "条件：落速8m/s，有效落地", "rebound": "条件：法线接近速度4m/s，有效反弹", "smash": "条件：冲撞速度10m/s，首次有效破障"}[def.event_name])
+	elif def.id == "loss_cell":
+		lines.append("容量 %.1f → %.1f J；碰撞损耗回收60%%" % [60.0 * sqrt(float(a)), 60.0 * sqrt(float(b))])
+		lines.append("仅合格目标首次接触尝试；坠落清空")
+	elif def.id == "external_sail":
+		lines.append("示例 · 2m/s星环推进：%.2f → %.2f m/s" % [2.0 * before.stats.get_stat("external_boost_mult"), 2.0 * after.stats.get_stat("external_boost_mult")])
+	elif def.id == "wave_lens":
+		for owned in before._definitions.values():
+			if owned.capabilities.has("emits_wave"):
+				var old := example_for(owned, before.get_level(owned.id), before.stats)
+				var new := example_for(owned, after.get_level(owned.id), after.stats)
+				lines.append("%s范围 %.2f → %.2f m（最多12m）" % [owned.title, old.radius, new.radius])
+	elif def.id == "ring_bloom":
+		lines.append("额外候选位置：0%% → 50%%生成机会")
+	elif def.id == "air_ignition":
+		lines.append("腾空0.80s：+4.00m/s，每次飞行一次")
+	elif def.id == "ring_trail":
+		lines.append("追击环存在2.50s；基础推进+2.00m/s")
+		lines.append("追击环不再生成新环")
+	else:
+		lines.append("实际收益取决于路线、接触和操作")
+	return lines
+
+static func build_summary(build: BuildState, limit: int = 18) -> String:
+	var parts: Array[String] = []
+	for id in build.levels:
+		if parts.size() >= limit:
+			parts.append("另%d项" % (build.levels.size() - limit))
+			break
+		var def: UpgradeDefinition = build._definitions[id]
+		parts.append("%s Lv.%d" % [def.title, build.get_level(id)])
+	return " · ".join(parts) if not parts.is_empty() else "初始球 · 尚未选择强化"

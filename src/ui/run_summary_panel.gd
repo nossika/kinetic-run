@@ -25,7 +25,7 @@ func _build_ui() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(560.0, 380.0)
+	card.custom_minimum_size = Vector2(740.0, 420.0)
 	card.add_theme_stylebox_override(
 		"panel",
 		UiTheme.make_storybook_card_style(
@@ -54,7 +54,13 @@ func _build_ui() -> void:
 	_stats_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_stats_label.add_theme_font_size_override("font_size", 17)
 	_stats_label.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
-	vb.add_child(_stats_label)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 255
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+	_stats_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_stats_label)
 
 	var restart_btn := Button.new()
 	restart_btn.text = "新随机种子 · 返回选球画面（空格 / 回车）"
@@ -69,20 +75,27 @@ func _build_ui() -> void:
 	vb.add_child(same_seed_btn)
 
 
-func show_summary(run_state: RunState, build_text: String) -> void:
+func show_summary(run: RunState, build: BuildState, reports: Array[Dictionary]) -> void:
 	visible = true
-	if _stats_label != null:
-		_stats_label.text = (
-			"本局种子：%s\n" % run_state.seed_text
-			+ "最终抵达关卡：第 %d 关（目标赛道 %d m）\n" % [
-				run_state.current_level,
-				int(RunState.target_length_for_level(run_state.current_level))
-			]
-			+ "本局峰值极速：%d km/h\n" % int(round(run_state.peak_speed_kmh))
-			+ "最大单次动能：%d J\n" % int(round(run_state.max_kinetic_energy))
-			+ "累计撞飞路障/小怪：%d 个\n\n" % run_state.total_smashed
-			+ "%s" % build_text
-		)
+	var report: Dictionary = reports.back() if not reports.is_empty() else {}
+	var length := float(report.get("length_m", RunState.target_length_for_level(run.current_level)))
+	var remaining := maxf(0.0, length - float(report.get("progress_m", 0.0)))
+	var falls := 0
+	for item in reports:
+		falls += int(item.get("falls", 0))
+	var lines: Array[String] = ["种子：%s" % run.seed_text,
+		"抵达第%d关 · 还差 %.0fm / %.0fm" % [run.current_level, remaining, length],
+		"最高速度 %.1fm/s · 累计破障%d次 · 最近%d关坠落%d次" % [run.peak_speed_kmh / 3.6, run.total_smashed, reports.size(), falls],
+		"本关实际额外推进（累计Δv，不等于最终速度）："]
+	var catalog := UpgradeCatalog.new()
+	var receipts: Dictionary = report.get("receipts", {})
+	for source in receipts:
+		var data: Dictionary = receipts[source]
+		var def := catalog.get_upgrade(source)
+		var title: String = def.title if def != null else {"ring_base": "普通星环", "ring_bloom": "繁殖星环", "ring_trail": "追击星环", "barrel": "爆炸桶", "boost_pad": "加速带", "bumper": "缓冲桩", "spring": "弹簧", "stuck_assist": "脱困辅助"}.get(source, source)
+		lines.append("%s +%.2fm/s · 保护裁剪 %.2fm/s" % [title, data.get("applied_delta_v", 0.0), data.get("clipped_delta_v", 0.0)])
+	lines.append("\n最终构筑：" + UpgradeEffects.build_summary(build))
+	_stats_label.text = "\n".join(lines)
 
 
 func _unhandled_input(event: InputEvent) -> void:
