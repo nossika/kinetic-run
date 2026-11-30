@@ -24,6 +24,10 @@ var _loaded: Dictionary = {}
 var _retired_before_m := 0.0
 var _finish_root: Node3D
 var _consumed_ids: Dictionary = {}
+var bloom_chance := BalanceConfig.RING_BLOOM_CHANCE
+var _bloom_enabled := false
+var _bloom_spawned: Dictionary = {}
+var _trail_attempted: Dictionary = {}
 
 
 func get_track_root() -> Node3D:
@@ -51,6 +55,9 @@ func world_to_track_local(world_pos: Vector3) -> Vector3:
 
 
 func clear_track() -> void:
+	_bloom_enabled = false
+	_bloom_spawned.clear()
+	_trail_attempted.clear()
 	_consumed_ids.clear()
 	_loaded.clear()
 	_retired_before_m = 0.0
@@ -107,6 +114,7 @@ func update_window(progress_m: float, safe_progress_m: float) -> void:
 			continue
 		var chunk: TrackChunkBase = _loaded[index]
 		_loaded.erase(index)
+		_bloom_spawned.erase(index)
 		active_chunks.erase(chunk)
 		chunk.free()
 		for entity in active_entities.duplicate():
@@ -118,6 +126,9 @@ func update_window(progress_m: float, safe_progress_m: float) -> void:
 	active_entities = active_entities.filter(func(entity): return is_instance_valid(entity))
 	active_chunks.sort_custom(func(a, b): return a.entry_z > b.entry_z)
 	_retired_before_m = maxf(_retired_before_m, back)
+	for parent_id in _trail_attempted.keys():
+		if float(_trail_attempted[parent_id]) < _retired_before_m:
+			_trail_attempted.erase(parent_id)
 	for entity_id in _consumed_ids.keys():
 		if float(_consumed_ids[entity_id]) < _retired_before_m:
 			_consumed_ids.erase(entity_id)
@@ -147,6 +158,8 @@ func _instance_record(record: Dictionary, spawn_population: bool) -> void:
 				entity.free()
 			else:
 				_spawn_entity(entity)
+		if _bloom_enabled:
+			_spawn_bloom_for_record(record.index)
 
 func crosses_finish(previous_local: Vector3, current_local: Vector3, ball_radius: float) -> bool:
 	if previous_local.z <= finish_z or current_local.z > finish_z:
@@ -180,6 +193,8 @@ func has_safe_flight_region(local_pos: Vector3) -> bool:
 	var progress := plan.start_z - local_pos.z
 	for record in plan.records_in_range(progress, progress):
 		var offset: float = record.entry_z - local_pos.z
+		if not _loaded.has(record.index):
+			return false
 		if record.type == "RampGap" and offset > 14.0 and offset < 20.0 and absf(local_pos.x) < 4.0:
 			return false
 		if record.type == "NarrowBridge" and absf(local_pos.x) > 1.8:
@@ -369,3 +384,84 @@ func _is_rigidbody_pos_clear(pos: Vector3, is_pin: bool = false) -> bool:
 				return false
 	return true
 
+
+func apply_ring_bloom(build: BuildState) -> void:
+	_bloom_enabled = build.get_level("ring_bloom") > 0
+	if not _bloom_enabled:
+		return
+	for index in _loaded:
+		_spawn_bloom_for_record(index)
+
+func _spawn_bloom_for_record(index: int) -> void:
+	if _bloom_spawned.has(index):
+		return
+	for slot in plan.extra_ring_slots(index):
+		if float(slot.roll) >= bloom_chance or _consumed_ids.has(slot.id):
+			continue
+		if not has_safe_flight_region(slot.position):
+			continue
+		var ring := TrackEntityFactory.create_aerial_bonus_ring(slot.position, false)
+		ring.source_kind = AerialBonusRing.Source.BLOOM
+		ring.set_meta("entity_id", slot.id)
+		ring.set_meta("chunk_index", index)
+		_spawn_entity(ring)
+		_bloom_spawned[index] = true
+
+func spawn_trail_ring(parent_id: String, ball: PlayerBall3D) -> bool:
+	if _trail_attempted.has(parent_id) or ball == null or ball.is_respawning:
+		return false
+	var local := world_to_track_local(ball.global_position)
+	_trail_attempted[parent_id] = BalanceConfig.START_Z - local.z
+	var parent: AerialBonusRing
+	for entity in active_entities:
+		if is_instance_valid(entity) and entity is AerialBonusRing and PhysicsEventGate.stable_id(entity) == parent_id:
+			parent = entity
+			break
+	if parent == null or parent.source_kind == AerialBonusRing.Source.TRAIL:
+		return false
+	var velocity := _track_root.global_basis.inverse() * ball.linear_velocity
+	var vf := -velocity.z
+	if vf <= 0.0:
+		return false
+	var ahead := clampf(vf * 0.6, 8.0, 24.0)
+	var travel := ahead / vf
+	var candidate := local + Vector3(velocity.x * travel, velocity.y * travel - 0.5 * 9.8 * travel * travel, -ahead)
+	candidate.y = clampf(candidate.y, 1.6, 5.5)
+	if not has_safe_flight_region(candidate) or not _ring_position_clear(candidate, ball):
+		return false
+	var ring := TrackEntityFactory.create_aerial_bonus_ring(candidate, false)
+	ring.source_kind = AerialBonusRing.Source.TRAIL
+	ring.set_meta("entity_id", parent_id + ":trail")
+	_spawn_entity(ring)
+	return true
+
+func _ring_position_clear(local: Vector3, ball: PlayerBall3D = null) -> bool:
+	var query := PhysicsShapeQueryParameters3D.new()
+	var shape := SphereShape3D.new()
+	shape.radius = 1.0
+	query.shape = shape
+	query.transform = Transform3D(Basis.IDENTITY, track_local_to_world(local))
+	query.collide_with_areas = false
+	query.collision_mask = 1
+	if ball != null:
+		query.exclude = [ball.get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+func clear_temporary_rings() -> void:
+	for entity in active_entities.duplicate():
+		if is_instance_valid(entity) and entity is AerialBonusRing and entity.source_kind == AerialBonusRing.Source.TRAIL:
+			active_entities.erase(entity)
+			entity.queue_free()
+
+func advance_rings(delta: float, racing: bool, ball: PlayerBall3D, previous_local: Vector3, current_local: Vector3) -> void:
+	if ball.is_respawning:
+		clear_temporary_rings()
+		return
+	var from_world := track_local_to_world(previous_local)
+	var to_world := track_local_to_world(current_local)
+	for entity in active_entities.duplicate():
+		if not is_instance_valid(entity) or entity.is_queued_for_deletion() or not entity is AerialBonusRing:
+			continue
+		entity.advance_lifetime(delta, racing)
+		if racing:
+			entity.sweep_collect(ball, from_world, to_world)

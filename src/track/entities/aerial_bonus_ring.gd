@@ -3,6 +3,11 @@ extends Area3D
 
 signal ring_collected(ring: AerialBonusRing)
 
+enum Source { BASE, BLOOM, TRAIL }
+var source_kind: int = Source.BASE
+var stable_id := ""
+var lifetime_left := -1.0
+
 const RING_BOOST_PER_KG: float = 2.0
 
 var is_collected: bool = false
@@ -11,6 +16,9 @@ var _visual_root: Node3D = null
 
 
 func _ready() -> void:
+	stable_id = String(get_meta("entity_id", stable_id))
+	if source_kind == Source.TRAIL:
+		lifetime_left = BalanceConfig.TRAIL_LIFETIME
 	var col := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = 1.35
@@ -28,7 +36,7 @@ func _ready() -> void:
 		outer_torus.outer_radius = 1.18
 		outer_torus.rings = 32
 		outer_torus.ring_segments = 16
-		outer_torus.material = MaterialLibrary.make_silicone_soft_material(Color(0.98, 0.68, 0.14))
+		outer_torus.material = MaterialLibrary.make_silicone_soft_material(Color(0.52, 0.90, 0.76) if source_kind == Source.TRAIL else Color(0.98, 0.68, 0.14))
 		RenderHelper.attach_mesh(outer_ring, outer_torus)
 		outer_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 		_visual_root.add_child(outer_ring)
@@ -64,11 +72,27 @@ func _on_body_entered(body: Node) -> void:
 
 
 func interact_with_ball(ball: PlayerBall3D) -> void:
-	if is_collected or ball == null or ball.is_respawning:
+	if is_collected or is_queued_for_deletion() or ball == null or ball.is_respawning or ball._is_paused:
 		return
 	is_collected = true
 	visible = false
 	var origin := global_position if is_inside_tree() else position
-	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin, PhysicsEventGate.stable_id(self), "ring")
+	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin, PhysicsEventGate.stable_id(self), ["ring_base", "ring_bloom", "ring_trail"][source_kind])
 	ring_collected.emit(self)
 	queue_free()
+
+func advance_lifetime(delta: float, racing: bool) -> void:
+	if source_kind != Source.TRAIL or not racing or lifetime_left < 0.0:
+		return
+	lifetime_left = maxf(0.0, lifetime_left - delta)
+	if lifetime_left <= 0.0:
+		queue_free()
+
+func sweep_collect(ball: PlayerBall3D, previous_world: Vector3, current_world: Vector3) -> bool:
+	if is_collected or is_queued_for_deletion():
+		return false
+	var closest := Geometry3D.get_closest_point_to_segment(global_position, previous_world, current_world)
+	if closest.distance_to(global_position) > 1.35 + ball.current_radius:
+		return false
+	interact_with_ball(ball)
+	return is_collected

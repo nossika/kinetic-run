@@ -5,6 +5,8 @@ var time_s := 0.0
 var air_time := 0.0
 var stable_ground_time := 0.0
 var suppressed_until := 0.0
+var _ignited := false
+var _ignition_cancelled := false
 var _landed := false
 var _last_land := -INF
 var _last_rebound := -INF
@@ -15,6 +17,8 @@ var _environment: Dictionary = {}
 var _motion: Dictionary = {}
 
 func begin_level() -> void:
+	_ignited = false
+	_ignition_cancelled = false
 	time_s = 0.0
 	air_time = 0.0
 	stable_ground_time = 0.0
@@ -29,6 +33,7 @@ func begin_level() -> void:
 	_motion.clear()
 
 func reset_after_rescue() -> void:
+	_ignition_cancelled = true
 	_motion.clear()
 	air_time = 0.0
 	stable_ground_time = 0.0
@@ -160,3 +165,19 @@ static func motion_context(entity: Node) -> PhysicsEventContext:
 		entity.remove_meta("player_owned_root")
 		return null
 	return origin.context
+
+func observe_airborne(supported: bool, in_safe_region: bool, _delta: float) -> bool:
+	if time_s < suppressed_until:
+		return false
+	if supported:
+		if stable_ground_time + 0.000001 >= 0.10:
+			_ignited = false
+			_ignition_cancelled = false
+		return false
+	if not in_safe_region:
+		_ignition_cancelled = true
+		return false
+	if _ignited or _ignition_cancelled or air_time + 0.000001 < BalanceConfig.AIR_IGNITION_DELAY:
+		return false
+	_ignited = true
+	return true

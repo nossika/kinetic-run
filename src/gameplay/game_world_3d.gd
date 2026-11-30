@@ -117,6 +117,10 @@ func _setup_world_nodes() -> void:
 	player_ball.name = "PlayerBall3D"
 	add_child(player_ball)
 	player_ball.setup(synergy_bus)
+	player_ball.safe_flight_provider = func(): return track_generator.has_safe_flight_region(track_generator.world_to_track_local(player_ball.global_position))
+	player_ball.respawn_state_changed.connect(func(active):
+		if active:
+			track_generator.clear_temporary_rings())
 	player_ball.wave_entities_provider = func(): return track_generator.active_entities
 	player_ball.effect_queue.wave_processed.connect(func(ctx): _spawn_vfx_ring(ctx.world_pos, ctx.wave_radius))
 	player_ball.target_smashed.connect(_on_target_smashed)
@@ -270,6 +274,7 @@ func _start_level(level: int) -> void:
 	thrust_controller.reset()
 
 	track_generator.generate_track(level, run_state.run_seed)
+	track_generator.apply_ring_bloom(synergy_bus.build)
 
 	player_ball.track_reference = track_generator.get_track_root()
 	player_ball.sync_from_stats()
@@ -300,6 +305,7 @@ func simulate_race_step(delta: float) -> void:
 		_enter_game_over()
 		return
 
+	track_generator.advance_rings(delta, true, player_ball, _previous_local_pos, track_generator.world_to_track_local(player_ball.global_position))
 	var input_axis := _read_tilt_input()
 	var lat_mult := synergy_bus.stats.get_stat("tilt_lateral_force_mult")
 	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne(), synergy_bus.stats.get_stat("air_control"))
@@ -425,7 +431,11 @@ func _enter_game_over() -> void:
 
 
 func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
-	telemetry.record_event("ring", str(ring.get_instance_id()) if ring != null else "")
+	if ring == null:
+		return
+	telemetry.record_event(["ring_base", "ring_bloom", "ring_trail"][ring.source_kind], PhysicsEventGate.stable_id(ring))
+	if synergy_bus.get_upgrade_count("ring_trail") > 0 and ring.source_kind != AerialBonusRing.Source.TRAIL:
+		track_generator.spawn_trail_ring(PhysicsEventGate.stable_id(ring), player_ball)
 	_refresh_hud()
 
 

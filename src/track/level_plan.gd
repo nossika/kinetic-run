@@ -76,3 +76,19 @@ func get_opportunities() -> Dictionary:
 	# Capability guarantees from the teaching template, not a scan of an infinite plan.
 	return {"land": level >= 3, "rebound": true, "smash": level >= 2,
 		"boost": true, "ring": level >= 3, "air": level >= 3, "wind": level >= 5}
+
+func extra_ring_slots(chunk_index: int) -> Array[Dictionary]:
+	var record := chunk_at(chunk_index)
+	var slots: Array[Dictionary] = []
+	if record.is_empty():
+		return slots
+	var rng := RandomNumberGenerator.new()
+	rng.seed = RunState._splitmix32(RunState.derive_track_seed(run_seed, level) ^ (chunk_index * 83492791) ^ "ring_bloom".hash())
+	for base in record.slots:
+		if base.kind != "ring":
+			continue
+		var pos: Vector3 = base.position + Vector3(0, 0.6, -4.0)
+		if record.type == "RampGap":
+			pos.z = record.entry_z - 11.0
+		slots.append({"id": record.id + ":bloom", "position": pos, "roll": rng.randf(), "chunk_index": chunk_index})
+	return slots

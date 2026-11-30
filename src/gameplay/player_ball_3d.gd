@@ -4,6 +4,7 @@ extends RigidBody3D
 var _loss_contacts: Array[PhysicsEventContext] = []
 var _loss_release_pending := false
 var _loss_settled_tick := -1
+var safe_flight_provider: Callable
 var wave_entities_provider: Callable
 signal effect_receipt(receipt: Dictionary)
 signal contact_snapshot(context: PhysicsEventContext)
@@ -698,6 +699,9 @@ func _advance_event_support(delta: float) -> void:
 		_emit_normalized_event(event)
 	_landing_context = null
 	_air_time = event_gate.air_time
+	var safe_flight := safe_flight_provider.is_valid() and bool(safe_flight_provider.call())
+	if event_gate.observe_airborne(supported, safe_flight, delta) and synergy_bus != null and synergy_bus.get_upgrade_count("air_ignition") > 0:
+		effect_queue.enqueue({"kind": "forward", "source_id": "air_ignition", "impulse_ns": BalanceConfig.AIR_IGNITION_DELTA_V * mass, "mass": mass})
 	gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale") if not supported and synergy_bus != null else 1.0
 
 
