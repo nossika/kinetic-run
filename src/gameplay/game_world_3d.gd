@@ -160,6 +160,7 @@ func _setup_ui_layer() -> void:
 
 
 func open_start_screen(seed_text: String = "") -> void:
+	telemetry.reset_run()
 	synergy_bus.reset_all()
 	selected_starter_ball = null
 	player_ball.apply_starter_ball(null)
@@ -168,6 +169,7 @@ func open_start_screen(seed_text: String = "") -> void:
 
 
 func set_start_screen_seed_text(raw_text: String) -> void:
+	telemetry.reset_run()
 	synergy_bus.reset_all()
 	selected_starter_ball = null
 	run_state.start_new_run_from_text(raw_text)
@@ -226,6 +228,7 @@ func select_starter_ball(ball_index: int) -> void:
 
 
 func restart_run(seed_val: int = 0) -> void:
+	telemetry.reset_run()
 	synergy_bus.reset_all()
 	selected_starter_ball = null
 	player_ball.apply_starter_ball(null)
@@ -242,6 +245,7 @@ func restart_run(seed_val: int = 0) -> void:
 
 
 func restart_run_with_seed_text(raw_text: String) -> void:
+	telemetry.reset_run()
 	synergy_bus.reset_all()
 	selected_starter_ball = null
 	player_ball.apply_starter_ball(null)

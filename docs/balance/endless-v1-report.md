@@ -1,6 +1,6 @@
 # 无尽构筑 v1：实施与标定报告
 
-2026-12-01。运行规则 `endless-v1`，Godot 4.6.2 / Jolt，物理步长1/60秒。
+2026-12-01。下文大样本对应审阅前提交`1b0023d`；审阅修复后的小样本另列于文末，不与大样本混算，也不把旧统计当成修复后重跑的结果。运行规则 `endless-v1`，Godot 4.6.2 / Jolt，物理步长1/60秒。
 
 ## 结论与交付状态
 
@@ -76,7 +76,7 @@
 
 最终四类样本中，队列峰值5，未触发12m波半径、85m/s总速或每步+45m/s自推裁剪；碎片32m/s保护共7次（开发正常成长2次、验证正常成长5次）。样本未触发的保护不能视作无效：专门的边界测试覆盖64事件预算、跨帧队列、速度裁剪、半径上限、目标回收和取消记录。
 
-- 全量测试：`./scripts/test.sh`，16 suites / 28664 assertions / 0 failures。日志中的macOS系统证书读取错误为现有环境问题；脚本遇到GDScript运行时错误会失败，不能靠退出码0掩盖异常。
+- 全量测试：`./scripts/test.sh`，16 suites / 28686 assertions / 0 failures（审阅修复后）。日志中的macOS系统证书读取错误为现有环境问题；脚本遇到GDScript运行时错误会失败，不能靠退出码0掩盖异常。
 - 原生渲染：1280×720，18词条完整结算、三选一/单选/详情滚动、满构筑HUD均检查。见[奖励卡](screenshots/draft-three.png)、[数值详情](screenshots/draft-details.png)、[HUD](screenshots/hud-full-build.png)、[结算](screenshots/summary.png)。
 - Web：匹配4.6.2模板导出成功；实测选球、第一关、奖励、下一关和超时结算，F1详情展开期间倒计时不变；采集的控制台没有error/warn。旧字体缺字在网页复测中暴露，已改用附带OFL许可的Noto Sans SC子集；对全部源码中文字符做覆盖测试，并重新在Web检查“橄榄球、追星尾迹”等文字。
 - 导出时Godot尝试保存沙箱外的编辑器偏好被拒绝，但导出包成功生成并通过上述网页运行验证。
@@ -129,3 +129,35 @@ python3 scripts/summarize-balance.py build/balance/holdout-*.jsonl
 - Ruling: Use visible-v2 agent, delaying ramp/split lane changes to 10m before entry (narrow bridge stays 22m) — visible-v1 crossed medium obstacles while reacting to a later section — costs benchmark conclusions apply to this explicit controller, not human skill; freeze before holdout and retain development failures.
 
 - Ruling: Report negative balance findings rather than tune against holdout — independent results do not establish strong-combo dominance or the 5–10 comfortable-stage reference — costs further balance and human-play iteration remains necessary.
+
+
+## 最终审阅与修复
+
+按执行计划启动了一次独立全分支审阅（gpt-6.2-astra）。审阅返回三项重要问题和一项次要问题后，因工具额度限制中断，未给出完整最终结论。因此这里不声称独立审阅已全部通过。
+
+重要问题均已在同一轮修复中完成：
+
+1. 重开游戏未清空RunTelemetry历史，导致第二局结算混入上一局关数与坠落。现在所有新局入口都清空统计，保持已经绑定的信号对象；四种重开入口与两局结算回归覆盖。
+2. 排队超过64个事件的碎片接触，结算时覆盖了发生时的位置/物理帧。现在在观察接触时保存快照，并沿衍生波和爆炸桶传播；跨帧环境归属竞争也按原始帧判断。
+3. 衍生碰撞把爆炸桶、空桶和未分类刚体视为可奖励障碍。现在直接接触与衍生接触共用目标分类，桶的物理反应和所属连锁保留，但不发破障奖励。
+
+新增测试先出现21条预期失败，再变绿；修复后全量16组、28686条断言通过。作者另行检查计时优先级、预览复制/饱和增量、队列预算与弱引用回收、追击环禁止递归/暂停/救援，以及窗口与基准记录边界；未替代尚未完成的独立全量审阅。
+
+**延后的小问题：** 卡牌波半径在纯公式层已经裁剪，队列的`radius_clips`无法记录这条提前裁剪路径。实际半径仍受12m保护，但统计口径不完整；上文“半径裁剪0次”应理解为队列记录，不是全部路径的测量。此次正常成长的等级没有接近该上限。
+
+修复可能影响带破障卡的连锁结果，因此大样本明确保留为审阅前基线。修复后用开发种子1001–1002另跑白板、交互、正常成长和冻结构筑，用于运行回归，不据此重估总体成功率或宣称构筑优势。
+
+- Final Ruling: Continue with author checks after reviewer usage-limit failure — received findings are actionable and local checks remain available — cost: no complete independent whole-branch verdict.
+- Final minor (deferred): Preserve effective wave-radius safety while deferring accounting for the pure-formula pre-clamp; diagnostic coverage is incomplete.
+
+
+| 修复后回归模式 | 记录数 | 通过数 | 失败数（保留） |
+| --- | --- | --- | --- |
+| post-review-frozen | 13 | 11 | 2 |
+| post-review-interaction | 20 | 19 | 1 |
+| post-review-run | 88 | 82 | 6 |
+| post-review-whiteball | 30 | 30 | 0 |
+
+修复后四类基准均正常结束，无GDScript运行错误，选卡次数契约全部满足。最终Web导出再次在浏览器完成选球→第一关→奖励，控制台error/warn为空。
+
+- Final Ruling: Preserve the local feature branch and review workspace — implementation was authorized here, integration was not newly requested and independent review is partial — cost: merge/push and a complete independent audit remain pending.

@@ -1,6 +1,8 @@
 extends TestBase
 
 func run() -> void:
+	await _test_deferred_contact_facts()
+	await _test_derived_target_eligibility()
 	await _test_wave_edges_and_guards()
 	_test_chain_queue()
 	await _test_deep_barrel_chain()
@@ -264,5 +266,93 @@ func _test_wave_edges_and_guards() -> void:
 	ctx.wave_radius = 6.0
 	crate.apply_shockwave(ctx, 1000.0)
 	assert_true(int(crate.get_meta("debris_speed_clips", 0)) > 0, "32m/s debris clamp is observable")
+	root.queue_free()
+	await scene_tree.process_frame
+
+func _test_deferred_contact_facts() -> void:
+	var root := Node3D.new()
+	scene_tree.root.add_child(root)
+	var ball := PlayerBall3D.new()
+	root.add_child(ball)
+	ball.setup(PhysicsSynergyBus.new())
+	ball.position = Vector3(1000, 1000, 1000)
+	ball.set_physics_process(false)
+	var first := TrackEntityFactory.create_crate(Vector3(2, 10, 0))
+	var contest := TrackEntityFactory.create_crate(Vector3(6, 10, 0))
+	root.add_child(first)
+	root.add_child(contest)
+	first.freeze = true
+	contest.freeze = true
+	first.set_meta("entity_id", "deferred:first")
+	contest.set_meta("entity_id", "deferred:contest")
+	var events: Array = []
+	ball.normalized_event.connect(func(ctx): events.append(ctx))
+	var origin := ball.make_event_context()
+	origin.owner = weakref(ball)
+	origin.root_speed = 10.0
+	var observed_tick := Engine.get_physics_frames()
+	ball.effect_queue.begin_step(observed_tick)
+	for i in range(64):
+		ball.effect_queue.enqueue_wave({"radius": 0.0, "impulse_ns": 1.0, "event_context": origin})
+	ball.queue_debris_contact(first, Vector3(3, 0, 0), origin)
+	ball.queue_debris_contact(contest, Vector3(3, 0, 0), origin)
+	var empty: Array[Node3D] = []
+	ball.effect_queue.process_waves(empty, ball.event_gate)
+	assert_eq(ball.effect_queue.pending_count(), 2, "Contact overflow waits after 64 events")
+	first.position = Vector3(100, 10, 0)
+	contest.set_meta("environment_displacement_tick", observed_tick)
+	await scene_tree.physics_frame
+	ball.effect_queue.begin_step(Engine.get_physics_frames())
+	ball.effect_queue.process_waves(empty, ball.event_gate)
+	assert_eq(events.size(), 2, "Same-occurrence player contact survives deferred environment arbitration")
+	if not events.is_empty():
+		assert_true(events[0].world_pos.is_equal_approx(Vector3(2, 10, 0)), "Deferred contact emits from occurrence position")
+		assert_eq(events[0].physics_tick, observed_tick, "Deferred contact retains occurrence tick")
+	var wave_target := TrackEntityFactory.create_crate(Vector3(200, 10, 0))
+	root.add_child(wave_target)
+	wave_target.freeze = true
+	wave_target.set_meta("entity_id", "deferred:wave")
+	origin.physics_tick = observed_tick
+	origin.target_position_snapshot = Vector3(12, 10, 0)
+	ball.notify_derived_impact(wave_target, Vector3(3, 0, 0), origin)
+	assert_true(events.back().world_pos.is_equal_approx(Vector3(12, 10, 0)), "Derived wave uses captured target position")
+	assert_eq(events.back().physics_tick, observed_tick, "Derived wave retains occurrence tick")
+	var barrel := TrackEntityFactory.create_explosive_barrel(Vector3(300, 10, 0))
+	root.add_child(barrel)
+	var blasts: Array = []
+	barrel.barrel_exploded.connect(func(ctx, _source): blasts.append(ctx))
+	barrel.detonate(origin)
+	assert_true(blasts[0].world_pos.is_equal_approx(Vector3(12, 10, 0)), "Deferred barrel explosion keeps captured target origin")
+	root.queue_free()
+	await scene_tree.process_frame
+
+func _test_derived_target_eligibility() -> void:
+	var root := Node3D.new()
+	scene_tree.root.add_child(root)
+	var ball := PlayerBall3D.new()
+	root.add_child(ball)
+	ball.setup(PhysicsSynergyBus.new())
+	ball.position = Vector3(1000, 1000, 1000)
+	var events: Array = []
+	ball.normalized_event.connect(func(ctx): events.append(ctx))
+	var origin := ball.make_event_context()
+	origin.owner = weakref(ball)
+	origin.root_speed = 10.0
+	for detonated in [false, true]:
+		var barrel := TrackEntityFactory.create_explosive_barrel(Vector3(10, 10, 0))
+		root.add_child(barrel)
+		barrel.set_meta("entity_id", "eligibility:barrel:%s" % detonated)
+		if detonated:
+			barrel.detonate()
+		ball.notify_derived_impact(barrel, Vector3(3, 0, 0), origin)
+	assert_eq(events.size(), 0, "Barrels and empty husks never award derived smash")
+	var prop := RigidBody3D.new()
+	root.add_child(prop)
+	ball.notify_derived_impact(prop, Vector3(3, 0, 0), origin)
+	assert_eq(events.size(), 0, "Unclassified bodies cannot become reward targets through debris")
+	var crate := TrackEntityFactory.create_crate(Vector3(20, 10, 0))
+	root.add_child(crate)
+	ball.notify_derived_impact(crate, Vector3(3, 0, 0), origin)
+	assert_eq(events.size(), 1, "Eligible movable still awards exactly one derived smash")
 	root.queue_free()
 	await scene_tree.process_frame

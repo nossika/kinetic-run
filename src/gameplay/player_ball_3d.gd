@@ -614,15 +614,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var target_change := -impulse / target_mass
 			ctx.target_delta_v = (target_change - track_up * target_change.dot(track_up)).length()
 		ctx.normal_speed = maxf(0.0, -(v_pre - target_pre).dot(normal))
-		if collider is ExplosiveBarrel:
-			ctx.kind = "barrel"
-		elif collider is ShieldBrute or (collider is AerialBlocker and collider.blocker_type == "mag_iron"):
-			ctx.kind = "heavy"
-		elif collider.has_method("on_ball_physical_impact"):
-			ctx.kind = "movable"
-		elif collider is StaticBody3D and (collider.is_in_group("track_rail") or collider.is_in_group("pinball_bumper")):
-			ctx.kind = "static_rebound"
-		elif collider is StaticBody3D and normal.dot(track_up) >= 0.62:
+		ctx.kind = _contact_kind(collider)
+		if ctx.kind.is_empty() and collider is StaticBody3D and normal.dot(track_up) >= 0.62:
 			ctx.kind = "floor"
 		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
 
@@ -710,6 +703,17 @@ func _advance_event_support(delta: float) -> void:
 	gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale") if not supported and synergy_bus != null else 1.0
 
 
+func _contact_kind(entity: Node) -> String:
+	if entity is ExplosiveBarrel:
+		return "barrel"
+	if entity is ShieldBrute or (entity is AerialBlocker and entity.blocker_type == "mag_iron"):
+		return "heavy"
+	if entity.has_method("on_ball_physical_impact"):
+		return "movable"
+	if entity is StaticBody3D and (entity.is_in_group("track_rail") or entity.is_in_group("pinball_bumper")):
+		return "static_rebound"
+	return ""
+
 func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
 	ctx.owner = weakref(self)
 	if ctx.root_speed <= 0.0:
@@ -723,12 +727,11 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 	var ctx := origin.copy_context()
 	ctx.mass = mass
 	ctx.source_node = weakref(entity)
+	ctx.world_pos = origin.target_position_snapshot if origin.target_position_snapshot is Vector3 else entity.global_position
 	ctx.target_position_snapshot = null
-	ctx.world_pos = entity.global_position
-	ctx.physics_tick = Engine.get_physics_frames()
 	ctx.entity_id = PhysicsEventGate.stable_id(entity)
 	ctx.source_kind = "derived"
-	ctx.kind = "heavy" if entity is ShieldBrute or (entity is AerialBlocker and entity.blocker_type == "mag_iron") else "movable"
+	ctx.kind = _contact_kind(entity)
 	ctx.target_delta_v = (velocity_change - _get_track_basis().y * velocity_change.dot(_get_track_basis().y)).length()
 	ctx.speed = minf(ctx.root_speed, ctx.target_delta_v)
 	if velocity_change.length_squared() > 0.000001:
@@ -741,7 +744,10 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 		_emit_normalized_event(event)
 
 func queue_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
-	effect_queue.enqueue_wave({"kind": "contact", "entity": weakref(entity), "dv": velocity_change, "event_context": origin.copy_context()})
+	var fact := origin.copy_context()
+	fact.physics_tick = Engine.get_physics_frames()
+	fact.target_position_snapshot = entity.global_position
+	effect_queue.enqueue_wave({"kind": "contact", "entity": weakref(entity), "dv": velocity_change, "event_context": fact})
 
 
 
@@ -847,7 +853,7 @@ func make_event_context(
 ) -> PhysicsEventContext:
 	var spd := get_pre_step_speed()
 	var lat_speed := linear_velocity.dot(_get_track_basis().x)
-	return PhysicsEventContext.create(
+	var ctx := PhysicsEventContext.create(
 		spd,
 		lat_speed,
 		tilt_deg,
@@ -856,6 +862,8 @@ func make_event_context(
 		normal,
 		pos
 	)
+	ctx.physics_tick = Engine.get_physics_frames()
+	return ctx
 
 
 func apply_forward_impulse(impulse_ns: float) -> void:

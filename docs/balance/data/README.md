@@ -1,5 +1,7 @@
 # 原始数据
 
+大样本来自审阅前提交`1b0023d`。`post-review-*`为修复后三类边界错误后的开发种子1001–1002回归，单独汇总，不并入总体。
+
 最终对照使用 `visible-v2` 控制器：开发集1001–1020，独立验证集2001–2030。
 `dev-input-delay.jsonl`仅使用种子1001，决策间隔由6帧变成12帧，单列不并入总体。
 正常成长每关开始恰有n−1次选卡，固定构筑及交互实验不与其混算。
@@ -17,5 +19,5 @@
 重新汇总：
 
 ```sh
-python3 scripts/summarize-balance.py docs/balance/data/*jsonl > docs/balance/data/summary.json
+python3 scripts/summarize-balance.py docs/balance/data/holdout-*.jsonl > build/balance/holdout-summary.json
 ```

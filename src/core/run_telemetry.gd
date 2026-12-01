@@ -9,6 +9,13 @@ var current: Dictionary = {}
 var _finished := false
 
 
+func reset_run() -> void:
+	history.clear()
+	events.clear()
+	current.clear()
+	_finished = false
+
+
 func begin_level(level: int, length_m: float) -> void:
 	current = {"level": level, "length_m": length_m, "events": {}, "receipts": {}, "rule_version": BalanceConfig.RULE_VERSION}
 	events.clear()

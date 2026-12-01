@@ -145,7 +145,7 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 			(_barrel_mesh_inst.mesh as PrimitiveMesh).material = husk_mat
 	MaterialLibrary.attach_weight_labels(self, "EMPTY", Vector3(1.06, 1.25, 1.06), Color(0.90, 0.86, 0.80))
 
-	var origin := global_position if is_inside_tree() else position
+	var origin: Vector3 = event.target_position_snapshot if event.target_position_snapshot is Vector3 else (global_position if is_inside_tree() else position)
 	var b := global_transform.basis.orthonormalized() if is_inside_tree() else transform.basis.orthonormalized()
 	var up_dir := b.y.normalized() if b.y.length_squared() > 0.0001 else Vector3.UP
 	var fwd_dir := (-b.z).normalized() if b.z.length_squared() > 0.0001 else Vector3.FORWARD
@@ -163,6 +163,9 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 			# Forward-biased Tailwind explosion boost
 			ball.notify_external_boost(BALL_BLAST_IMPULSE_PER_KG * ball.mass * falloff, origin, PhysicsEventGate.stable_id(self), "barrel")
 
+	if not event.target_position_snapshot is Vector3:
+		event.physics_tick = Engine.get_physics_frames()
+	event.target_position_snapshot = null
 	event.world_pos = origin
 	event.wave_radius = BLAST_RADIUS
 	event.entity_id = PhysicsEventGate.stable_id(self)

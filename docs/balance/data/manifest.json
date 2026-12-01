@@ -20,5 +20,7 @@
     "src/track/level_plan.gd": "091560fe745eac12a7baea216ffcd380e0a078c1ade6de14163c027e0422fb35",
     "src/track/track_population.gd": "cf08c87d0ea0138c7a583c54fb6219ab1c0c24c53362df2c01db94ee09899b0b",
     "tests/benchmarks/balance_agent.gd": "d08fe6f291b120f78f45ca610d0cca377b5ad2af0bc3ae22f8dc92d76151c1fa"
-  }
+  },
+  "source_commit": "1b0023d",
+  "scope": "Full calibration before final review fixes; post-review smoke samples are separate."
 }

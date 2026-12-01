@@ -2,6 +2,7 @@ extends TestBase
 
 
 func run() -> void:
+	await _test_run_report_reset()
 	await _test_main_scene_boots_and_rolls_forward()
 	await _test_finish_draft_next_level_and_timeout_restart()
 	await _test_lower_drag_preserves_speed_in_3d_simulation()
@@ -519,5 +520,26 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	assert_eq(world.game_state, "START_SCREEN", "restart_requested returns to START_SCREEN with fresh random seed")
 	assert_true(world.run_state.seed_text != "RING_AND_SUMMARY_88", "Fresh restart rolls a new random seed")
 
+	world.queue_free()
+	await scene_tree.process_frame
+
+func _test_run_report_reset() -> void:
+	var world := GameWorld3D.new()
+	scene_tree.root.add_child(world)
+	await scene_tree.process_frame
+	world.set_physics_process(false)
+	for restart in [["restart_run", [101]], ["restart_run_with_seed_text", ["101"]], ["open_start_screen", ["101"]], ["set_start_screen_seed_text", ["101"]]]:
+		world.restart_run(101)
+		world.telemetry.record_event("fall", "player")
+		world.telemetry.finish_level(true, 10.0, 120.0)
+		world._start_level(2)
+		world.simulate_race_step(35.0)
+		world.callv(restart[0], restart[1])
+		if world.game_state == "START_SCREEN":
+			world.select_starter_ball(0)
+		assert_eq(world.telemetry.history.size(), 0, "Restart clears previous run reports: " + restart[0])
+		world.simulate_race_step(35.0)
+		assert_eq(world.telemetry.history.size(), 1, "Second run only reports its own failed level")
+		assert_true(world.summary_panel._stats_label.text.contains("最近1关坠落0次"), "Summary cannot inherit previous run falls")
 	world.queue_free()
 	await scene_tree.process_frame
