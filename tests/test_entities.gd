@@ -400,6 +400,15 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	# BoostPad
 	var pad = factory_script.create_boost_pad(Vector3(0.0, 0.05, -10.0))
 	root.add_child(pad)
+	assert_true(pad.has_method("_build_chevrons"), "BoostPad exposes _build_chevrons() for non-headless visual verification")
+	if pad.has_method("_build_chevrons"):
+		var chevron_arms: int = int(pad.call("_build_chevrons"))
+		assert_eq(chevron_arms, 6, "Standard 2.4m BoostPad builds 1 chevron column (6 arms) without typed-array error")
+	var wide_pad = factory_script.create_boost_pad(Vector3(0.0, 0.05, -14.0), 5.2)
+	root.add_child(wide_pad)
+	if wide_pad.has_method("_build_chevrons"):
+		var wide_arms: int = int(wide_pad.call("_build_chevrons"))
+		assert_eq(wide_arms, 18, "Wide 5.2m BoostPad builds 3 chevron columns (18 arms) without typed-array error")
 	ball.linear_velocity = Vector3(0.0, 0.0, -8.0)
 	ball.step_ball(0.016, 0.0)
 	pad.interact_with_ball(ball)

@@ -21,33 +21,43 @@ func _ready() -> void:
 	add_child(pad_mesh)
 
 	if DisplayServer.get_name() != "headless":
-		var chev_mat := MaterialLibrary.make_silicone_soft_material(Color(0.99, 0.98, 0.92), false)
-		chev_mat.emission_enabled = true
-		chev_mat.emission = Color(0.76, 0.98, 0.88)
-		chev_mat.emission_energy_multiplier = 0.35
-
-		var arm_cap := CapsuleMesh.new()
-		arm_cap.radius = 0.055
-		arm_cap.height = 0.74
-		arm_cap.radial_segments = 12
-		arm_cap.material = chev_mat
-
-		var x_columns: Array[float] = [-1.5, 0.0, 1.5] if pad_width >= 4.5 else [0.0]
-		for col_x in x_columns:
-			for z_off in [0.92, 0.0, -0.92]:
-				var left_arm := MeshInstance3D.new()
-				RenderHelper.attach_mesh(left_arm, arm_cap)
-				left_arm.position = Vector3(col_x - 0.28, 0.062, z_off)
-				left_arm.rotation_degrees = Vector3(90.0, -56.0, 0.0)
-				add_child(left_arm)
-
-				var right_arm := MeshInstance3D.new()
-				RenderHelper.attach_mesh(right_arm, arm_cap)
-				right_arm.position = Vector3(col_x + 0.28, 0.062, z_off)
-				right_arm.rotation_degrees = Vector3(90.0, 56.0, 0.0)
-				add_child(right_arm)
+		_build_chevrons()
 
 	body_entered.connect(_on_body_entered)
+
+
+func _build_chevrons() -> int:
+	var chev_mat := MaterialLibrary.make_silicone_soft_material(Color(0.99, 0.98, 0.92), false)
+	chev_mat.emission_enabled = true
+	chev_mat.emission = Color(0.76, 0.98, 0.88)
+	chev_mat.emission_energy_multiplier = 0.35
+
+	var arm_cap := CapsuleMesh.new()
+	arm_cap.radius = 0.055
+	arm_cap.height = 0.74
+	arm_cap.radial_segments = 12
+	arm_cap.material = chev_mat
+
+	var x_columns: Array[float] = [0.0]
+	if pad_width >= 4.5:
+		x_columns = [-1.5, 0.0, 1.5]
+	var z_offsets: Array[float] = [0.92, 0.0, -0.92]
+	var created := 0
+	for col_x in x_columns:
+		for z_off in z_offsets:
+			var left_arm := MeshInstance3D.new()
+			RenderHelper.attach_mesh(left_arm, arm_cap)
+			left_arm.position = Vector3(col_x - 0.28, 0.062, z_off)
+			left_arm.rotation_degrees = Vector3(90.0, -56.0, 0.0)
+			add_child(left_arm)
+
+			var right_arm := MeshInstance3D.new()
+			RenderHelper.attach_mesh(right_arm, arm_cap)
+			right_arm.position = Vector3(col_x + 0.28, 0.062, z_off)
+			right_arm.rotation_degrees = Vector3(90.0, 56.0, 0.0)
+			add_child(right_arm)
+			created += 2
+	return created
 
 
 func _physics_process(delta: float) -> void:
