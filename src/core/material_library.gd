@@ -13,7 +13,7 @@ const TEX_BALL_LIVERY_BEACH: String = "res://assets/textures/ball_livery_beach.p
 const TEX_BALL_LIVERY_RACER: String = "res://assets/textures/ball_livery_racer.png"
 const TEX_BALL_LIVERY_SWIRL: String = "res://assets/textures/ball_livery_swirl.png"
 const TEX_BALL_LIVERY_POLKA: String = "res://assets/textures/ball_livery_polka.png"
-const BUNDLED_FONT_PATH: String = "res://assets/fonts/game_ui_zh.ttf"
+const BUNDLED_FONT_PATH: String = "res://assets/fonts/noto_sans_sc_ui.ttf"
 
 const DEFAULT_OUTLINE_COLOR: Color = Color(0.18, 0.10, 0.06, 1.0)
 

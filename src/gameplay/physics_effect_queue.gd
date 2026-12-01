@@ -136,3 +136,8 @@ func take_cancelled() -> Array[Dictionary]:
 	var result := _cancelled.duplicate()
 	_cancelled.clear()
 	return result
+
+func reset_diagnostics() -> void:
+	processed_waves = 0
+	queue_peak = 0
+	radius_clips = 0

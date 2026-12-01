@@ -425,7 +425,8 @@ func spawn_trail_ring(parent_id: String, ball: PlayerBall3D) -> bool:
 		return false
 	var ahead := clampf(vf * 0.6, 8.0, 24.0)
 	var travel := ahead / vf
-	var candidate := local + Vector3(velocity.x * travel, velocity.y * travel - 0.5 * 9.8 * travel * travel, -ahead)
+	var gravity_local := _track_root.global_basis.inverse() * LateralThrustController.WORLD_GRAVITY * ball.gravity_scale
+	var candidate := local + Vector3(velocity.x * travel, velocity.y * travel + 0.5 * gravity_local.y * travel * travel, -ahead)
 	candidate.y = clampf(candidate.y, 1.6, 5.5)
 	if not has_safe_flight_region(candidate) or not _ring_position_clear(candidate, ball):
 		return false

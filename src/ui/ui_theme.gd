@@ -1,7 +1,7 @@
 class_name UiTheme
 extends RefCounted
 
-const BUNDLED_FONT_PATH: String = "res://assets/fonts/game_ui_zh.ttf"
+const BUNDLED_FONT_PATH: String = "res://assets/fonts/noto_sans_sc_ui.ttf"
 
 const CREAM_BG := Color(0.98, 0.95, 0.89, 0.92)
 const CREAM_ELEVATED := Color(0.99, 0.97, 0.92, 0.97)

@@ -500,6 +500,7 @@ func reset_for_track(start_pos: Vector3) -> void:
 	if synergy_bus != null:
 		synergy_bus.loss_cell.reset_level()
 	_loss_settled_tick = -1
+	effect_queue.reset_diagnostics()
 	_used_facilities.clear()
 	event_gate.begin_level()
 	_landing_context = null
@@ -518,6 +519,10 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_last_step_physics_frame = -1
 	freeze = false
 	_set_ball_world_pos(start_pos)
+	if is_inside_tree():
+		global_basis = _get_track_basis()
+	else:
+		basis = Basis.IDENTITY
 	sync_from_stats()
 	var start_local := _to_track_local(start_pos)
 	safe_floor_y = start_local.y - current_radius
@@ -826,6 +831,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	# Clamp maximum velocity
 	var spd := linear_velocity.length()
 	if spd > MAX_SPEED:
+		effect_receipt.emit({"source_id": "speed_guard", "requested_delta_v": 0.0, "applied_delta_v": 0.0, "clipped_delta_v": spd - MAX_SPEED, "cancelled_reason": ""})
 		linear_velocity = linear_velocity * (MAX_SPEED / spd)
 
 	resolve_effects()

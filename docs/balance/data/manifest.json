@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-01",
+  "engine": "Godot 4.6.2.stable.official.71f334935 / Jolt",
+  "rule_version": "endless-v1",
+  "agent_version": "visible-v2",
+  "physics_hz": 60,
+  "decision_frames": 6,
+  "dev_seeds": [
+    1001,
+    1020
+  ],
+  "holdout_seeds": [
+    2001,
+    2030
+  ],
+  "max_level": 40,
+  "files": {
+    "src/core/balance_config.gd": "65dccdd51d526b3468e7f2755233a3fdfecd337acaff0c6c1ad632ebf67c4d26",
+    "src/core/starter_ball_catalog.gd": "65c45f260b4e517b20f9e4ae967fb421f7866eefa4c3254e99c7e40aa4f1272a",
+    "src/track/level_plan.gd": "091560fe745eac12a7baea216ffcd380e0a078c1ade6de14163c027e0422fb35",
+    "src/track/track_population.gd": "cf08c87d0ea0138c7a583c54fb6219ab1c0c24c53362df2c01db94ee09899b0b",
+    "tests/benchmarks/balance_agent.gd": "d08fe6f291b120f78f45ca610d0cca377b5ad2af0bc3ae22f8dc92d76151c1fa"
+  }
+}

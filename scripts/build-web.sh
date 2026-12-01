@@ -35,11 +35,15 @@ resolve_godot_bin() {
 
 GODOT="$(resolve_godot_bin)"
 
-mkdir -p web
+mkdir -p web build/logs
 touch web/.gdignore
 rm -f web/index.wasm web/index.wasm.bin web/*.import
-"$GODOT" --headless --path . --import >/dev/null 2>&1 || true
-"$GODOT" --headless --path . --export-release "Web" web/index.html
+"$GODOT" --headless --log-file "$PWD/build/logs/web-import.log" --path . --import >build/logs/web-import-output.log 2>&1
+if rg -q 'SCRIPT ERROR|Parse Error|Failed to load script' build/logs/web-import-output.log; then
+	cat build/logs/web-import-output.log
+	exit 1
+fi
+"$GODOT" --headless --log-file "$PWD/build/logs/web-export.log" --path . --export-release "Web" web/index.html
 
 if [[ ! -f web/index.wasm ]]; then
 	echo "Error: web/index.wasm was not generated. Make sure matching Godot 4.6 Export Templates are installed (Editor -> Manage Export Templates)." >&2

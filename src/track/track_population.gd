@@ -29,7 +29,7 @@ static func plan_slots(record: Dictionary, level: int, segment: int, role: int, 
 			_add(slots, record, "heavy", Vector3(-2.8 * mirror, 0.73, -20.0))
 			_add(slots, record, "barrel", Vector3(2.8 * mirror, 0.65, -23.0))
 		if level >= 4:
-			_add(slots, record, "bumper", Vector3(0.0, 0.65, -18.0))
+			_add(slots, record, "bumper", Vector3(4.3 * mirror, 0.65, -18.0))
 	elif role == 2 and level >= 5:
 		# No side wind on an unguarded bridge. A fixed 5-segment wind cycle.
 		var preset: String = ["tailwind", "headwind", "updraft", "cross_left", "cross_right"][segment % 5]
