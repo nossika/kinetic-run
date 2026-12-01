@@ -1,49 +1,153 @@
 class_name TrackPopulation
 extends RefCounted
 
-# Slots reuse the existing factories but consume a fixed segment budget.
-# Positions are in track coordinates; mirroring never changes quotas.
+# Deterministic per-chunk population with bowling-pin clusters and wave-chainable crate groups.
+# All coordinates respect MIN_PIN_CLEARANCE_XZ (0.92m), MIN_RB_CLEARANCE_XZ (1.90m), and flat-slab support,
+# while maintaining exact per-64m functional resource quotas from Level 4 onward regardless of chunk permutation.
 static func plan_slots(record: Dictionary, level: int, segment: int, role: int, rng: RandomNumberGenerator) -> Array[Dictionary]:
 	var slots: Array[Dictionary] = []
 	var mirror := -1.0 if rng.randf() < 0.5 else 1.0
 	if role == 0:
-		_add(slots, record, "boost", Vector3(rng.randf_range(-0.4, 0.4), 0.06, -2.5))
-		if level >= 3:
-			if record.type == "StraightWide":
-				_add(slots, record, "spring", Vector3(3.85 * mirror, 0.0, -8.0))
-				_add(slots, record, "spring", Vector3(-3.85 * mirror, 0.0, -8.0))
-			elif record.type == "RampGap":
-				_add(slots, record, "spring", Vector3(5.1 * mirror, 0.0, -7.0))
-			var ring_x := 3.85 * mirror if record.type == "StraightWide" else 0.0
-			_add(slots, record, "ring", Vector3(ring_x, 2.8, -16.5 if record.type != "WaveHills" else -9.6))
-		if level >= 2:
-			_add(slots, record, "light", Vector3(-2.75, 0.50, -record.length + 2.0))
-			_add(slots, record, "light", Vector3(2.75, 0.79, -record.length + 2.0), "pin")
+		_plan_launch_role(slots, record, mirror, rng)
 	elif role == 1:
-		if level >= 3:
-			_add(slots, record, "light", Vector3(-2.8 * mirror, 0.50, -4.0))
-			_add(slots, record, "light", Vector3(2.8 * mirror, 0.50, -8.0))
-		if level >= 5:
-			_add(slots, record, "medium", Vector3(-2.8 * mirror, 0.62, -12.0))
-			_add(slots, record, "medium", Vector3(2.8 * mirror, 0.62, -16.0))
-			_add(slots, record, "heavy", Vector3(-2.8 * mirror, 0.73, -20.0))
-			_add(slots, record, "barrel", Vector3(2.8 * mirror, 0.65, -23.0))
-		if level >= 4:
-			_add(slots, record, "bumper", Vector3(4.3 * mirror, 0.65, -18.0))
-	elif role == 2 and level >= 5:
-		# No side wind on an unguarded bridge. A fixed 5-segment wind cycle.
-		var preset: String = ["tailwind", "headwind", "updraft", "cross_left", "cross_right"][segment % 5]
-		if record.type == "NarrowBridge":
-			preset = "tailwind"
-		var lane := 3.85 * mirror if record.type == "SplitPath" else 0.0
-		_add(slots, record, "wind", Vector3(lane, 1.85, -8.0), preset)
-		if segment % 2 == 1:
-			_add(slots, record, "slime", Vector3(3.85 * mirror if record.type != "NarrowBridge" else 1.6, 0.05, -18.0))
+		_plan_encounter_role(slots, record, level, segment, mirror, rng)
+	elif role == 2:
+		_plan_sprint_tail(slots, record, mirror)
 	return slots
+
+
+static func _plan_launch_role(slots: Array[Dictionary], record: Dictionary, mirror: float, rng: RandomNumberGenerator) -> void:
+	_add(slots, record, "boost", Vector3(rng.randf_range(-0.35, 0.35), 0.06, -2.6))
+	if record.type == "WaveHills":
+		# WaveHills provides 2 natural hill crests; keep ground rigidbodies on the flat middle valley (z in [-16.5, -13.5]).
+		_add(slots, record, "ring", Vector3(0.0, 2.8, -9.6))
+		_add_pin_pair(slots, record, -2.85 * mirror, -15.0)
+		_add(slots, record, "light", Vector3(1.85 * mirror, 0.50, -15.0))
+		_add(slots, record, "light", Vector3(3.92 * mirror, 0.50, -15.0))
+	elif record.type == "RampGap":
+		# RampGap provides 1 central ramp + 1 side spring (= 2 launch opportunities); landing deck is flat y = 0 for z in [-28, -20].
+		_add(slots, record, "spring", Vector3(5.1 * mirror, 0.0, -7.0))
+		_add(slots, record, "ring", Vector3(0.0, 2.8, -16.5))
+		_add_pin_triangle(slots, record, -2.55 * mirror, -23.2)
+		_add(slots, record, "light", Vector3(2.55 * mirror, 0.50, -23.2))
+	else:
+		# StraightWide provides 2 side springs (= 2 launch opportunities).
+		_add(slots, record, "spring", Vector3(3.6 * mirror, 0.0, -8.0))
+		_add(slots, record, "spring", Vector3(-3.6 * mirror, 0.0, -8.0))
+		_add(slots, record, "ring", Vector3(3.6 * mirror, 2.8, -15.5))
+		_add_pin_triangle(slots, record, -2.6 * mirror, -21.5)
+		_add(slots, record, "light", Vector3(2.6 * mirror, 0.50, -21.5))
+
+
+static func _plan_encounter_role(slots: Array[Dictionary], record: Dictionary, level: int, segment: int, mirror: float, rng: RandomNumberGenerator) -> void:
+	if level == 1:
+		if record.type == "WaveHills":
+			_add(slots, record, "boost", Vector3(rng.randf_range(-0.35, 0.35), 0.06, -2.2))
+			_add_pin_triangle(slots, record, -2.75 * mirror, -15.0)
+			_add(slots, record, "light", Vector3(1.85 * mirror, 0.50, -15.0))
+			_add(slots, record, "light", Vector3(3.92 * mirror, 0.50, -15.0))
+		else:
+			_add_pin_triangle(slots, record, -2.65 * mirror, -6.5)
+			_add_crate_pair(slots, record, 2.55 * mirror, -12.0, "light", "light", mirror)
+			_add(slots, record, "boost", Vector3(rng.randf_range(-0.4, 0.4), 0.06, -20.5))
+		return
+
+	if record.type == "NarrowBridge":
+		# Entry slab [0..-4] (10m wide) holds outer bumper & heavy away from center;
+		# bridge [-4..-20] gets tailwind (+ odd-segment off-center slime);
+		# exit slab [-20..-24] (10m wide) holds side pin pair + chainable crate/barrel triangle.
+		_add(slots, record, "bumper", Vector3(4.3 * mirror, 0.65, -2.2))
+		if level >= 4:
+			_add(slots, record, "heavy", Vector3(-3.6 * mirror, 0.73, -2.2))
+		_add(slots, record, "wind", Vector3(0.0, 1.85, -10.0), "tailwind")
+		if level >= 4 and segment % 2 == 1:
+			_add(slots, record, "slime", Vector3(1.65 * mirror, 0.05, -14.5))
+		_add_pin_pair(slots, record, -3.35 * mirror, -21.6)
+		_add(slots, record, "light", Vector3(2.25 * mirror, 0.50, -20.6))
+		_add(slots, record, "medium", Vector3(4.28 * mirror, 0.62, -20.6))
+		if level >= 3:
+			_add(slots, record, "barrel", Vector3(3.26 * mirror, 0.65, -22.45))
+		return
+
+	var preset: String = _wind_preset(level, segment)
+	if record.type == "SplitPath":
+		# Fast/wind lane on -3.85 * mirror, smash/chain lane on +3.85 * mirror (central divider occupies [-0.8, +0.8]).
+		var fast_x := -3.85 * mirror
+		var smash_x := 3.85 * mirror
+		_add(slots, record, "wind", Vector3(fast_x, 1.85, -14.0), "tailwind" if level < 4 else preset)
+		if level >= 4 and segment % 2 == 1:
+			_add(slots, record, "slime", Vector3(fast_x, 0.05, -23.0))
+		_add_pin_pair(slots, record, smash_x, -7.5)
+		_add_crate_pair(slots, record, smash_x - 0.35 * mirror, -13.0, "light", "medium", mirror)
+		if level >= 3:
+			_add(slots, record, "barrel", Vector3(smash_x, 0.65, -17.15))
+		if level >= 4:
+			_add(slots, record, "heavy", Vector3(smash_x - 0.5 * mirror, 0.73, -22.5))
+		_add(slots, record, "bumper", Vector3(5.35 * mirror, 0.65, -27.5))
+		return
+
+	# Standard guarded encounter chunks: StraightWide (26m), PinballAlley (26m), FunnelGauntlet (30m)
+	_add_pin_pair(slots, record, -2.65 * mirror, -5.2)
+	_add_crate_pair(slots, record, 2.55 * mirror, -10.4, "light", "medium", mirror)
+	if level >= 3:
+		_add(slots, record, "barrel", Vector3(2.90 * mirror, 0.65, -14.55))
+	if level >= 4:
+		_add(slots, record, "heavy", Vector3(-2.75 * mirror, 0.73, -20.5))
+	_add(slots, record, "bumper", Vector3(4.3 * mirror, 0.65, -18.5))
+	_add(slots, record, "wind", Vector3(0.0, 1.85, -13.0), preset)
+	if level >= 4 and segment % 2 == 1:
+		_add(slots, record, "slime", Vector3(3.75 * mirror, 0.05, -22.2))
+
+
+static func _plan_sprint_tail(slots: Array[Dictionary], record: Dictionary, mirror: float) -> void:
+	if record.length < 10.0:
+		return
+	_add(slots, record, "boost", Vector3(0.0, 0.06, -2.5))
+	if record.length >= 18.0:
+		_add_crate_pair(slots, record, 2.55 * mirror, -8.2, "light", "light", mirror)
+	var pin_z := -minf(record.length - 2.4, maxf(6.8, record.length - 4.5))
+	_add_pin_triangle(slots, record, -1.85 * mirror if record.length >= 14.0 else 0.0, pin_z)
+
+
+static func _wind_preset(level: int, segment: int) -> String:
+	var early_presets: Array[String] = ["tailwind", "updraft"]
+	if level < 4:
+		return early_presets[segment % 2]
+	var full_presets: Array[String] = ["tailwind", "headwind", "updraft", "cross_left", "cross_right"]
+	return full_presets[segment % 5]
+
+
+static func _add_pin_pair(slots: Array[Dictionary], record: Dictionary, center_x: float, center_z: float) -> void:
+	_add(slots, record, "light", Vector3(center_x - 0.52, 0.79, center_z), "pin")
+	_add(slots, record, "light", Vector3(center_x + 0.52, 0.79, center_z), "pin")
+
+
+static func _add_pin_triangle(slots: Array[Dictionary], record: Dictionary, center_x: float, center_z: float) -> void:
+	_add(slots, record, "light", Vector3(center_x, 0.79, center_z + 0.48), "pin")
+	_add(slots, record, "light", Vector3(center_x - 0.56, 0.79, center_z - 0.48), "pin")
+	_add(slots, record, "light", Vector3(center_x + 0.56, 0.79, center_z - 0.48), "pin")
+
+
+static func _add_crate_pair(
+	slots: Array[Dictionary],
+	record: Dictionary,
+	base_x: float,
+	first_z: float,
+	first_kind: String,
+	second_kind: String,
+	mirror: float
+) -> void:
+	var first_y := 0.62 if first_kind == "medium" else 0.50
+	var second_y := 0.62 if second_kind == "medium" else 0.50
+	# Offset (0.35, -2.05) -> XZ distance = 2.08m (> 1.90m clearance, < 2.50m impact_wave base radius).
+	_add(slots, record, first_kind, Vector3(base_x, first_y, first_z))
+	_add(slots, record, second_kind, Vector3(base_x + 0.35 * mirror, second_y, first_z - 2.05))
+
 
 static func _add(slots: Array[Dictionary], record: Dictionary, kind: String, offset: Vector3, variant: String = "") -> void:
 	slots.append({"id": "%s:%s" % [record.id, slots.size()], "kind": kind,
 		"position": Vector3(offset.x, offset.y, record.entry_z + offset.z), "variant": variant})
+
 
 static func populate(_chunk: TrackChunkBase, record: Dictionary) -> Array[Node3D]:
 	var result: Array[Node3D] = []

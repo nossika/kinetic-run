@@ -70,18 +70,19 @@ func _test_chunk_variety_and_funnel_level_gate() -> void:
 	var gen = gen_script.new()
 	root.add_child(gen)
 
-	# Level 1 is a safe straight steering tutorial.
+	# Level 1 opens immediately with StraightWide + WaveHills, while gating tight/hazard chunks.
 	var seen_lvl1_types: Dictionary = {}
 	for s in range(1, 18):
 		var info_early: Dictionary = gen.generate_track(1, s * 77)
 		for ch in info_early["chunks"]:
 			seen_lvl1_types[ch.chunk_type] = true
 			assert_true(ch.chunk_type != "FunnelGauntlet", "FunnelGauntlet is gated until Level 3+")
-	assert_false(seen_lvl1_types.has("WaveHills"), "Landing geometry starts at level 3")
+			assert_true(ch.chunk_type != "NarrowBridge", "NarrowBridge is gated until Level 4+")
+	assert_true(seen_lvl1_types.has("WaveHills"), "WaveHills is available right from Level 1")
 
 	# Across seeded Level 5 tracks, all 7 chunk types appear
 	var seen_types: Dictionary = {}
-	for s in range(1, 18):
+	for s in range(1, 30):
 		var info_mid: Dictionary = gen.generate_track(5, s * 131)
 		for ch in info_mid["chunks"]:
 			seen_types[ch.chunk_type] = true

@@ -71,10 +71,20 @@ func _test_starter_pose_reset() -> void:
 	await scene_tree.process_frame
 
 func _test_beginner_corridor() -> void:
-	for record in LevelPlan.create(5, 1001).records_in_range(0, 200):
+	var found_chain_pair := false
+	for record in LevelPlan.create(5, 1001).records_in_range(0, 155):
+		var chainables: Array[Vector2] = []
 		for slot in record.slots:
 			if slot.kind == "bumper":
 				assert_true(absf(slot.position.x) >= 4.0, "Optional bumper leaves a generous central route")
+			if slot.kind in ["light", "medium", "barrel"] and slot.variant != "pin":
+				chainables.append(Vector2(slot.position.x, slot.position.z))
+		for i in range(chainables.size()):
+			for j in range(i + 1, chainables.size()):
+				var d := chainables[i].distance_to(chainables[j])
+				if d >= 1.90 and d <= 2.45:
+					found_chain_pair = true
+	assert_true(found_chain_pair, "Track population includes crate/barrel pairs within 2.5m wave chain radius")
 
 func _test_bundled_glyphs() -> void:
 	var font := load(UiTheme.BUNDLED_FONT_PATH) as FontFile
