@@ -82,7 +82,7 @@ func _roll_segment_types(segment: int, rng: RandomNumberGenerator) -> Array[Stri
 		role1 = ["StraightWide", "PinballAlley", "FunnelGauntlet", "SplitPath"][rng.randi_range(0, 3)]
 	else:
 		role1 = ["StraightWide", "PinballAlley", "FunnelGauntlet", "SplitPath", "NarrowBridge"][rng.randi_range(0, 4)]
-		if role1 == "NarrowBridge" and segment % 3 != 1:
+		if role1 == "NarrowBridge" and (segment % 2 != 1 or role0 == "RampGap"):
 			role1 = "StraightWide"
 	return [role0, role1]
 

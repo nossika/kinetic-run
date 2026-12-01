@@ -71,32 +71,37 @@ static func _plan_encounter_role(slots: Array[Dictionary], record: Dictionary, l
 
 	var preset: String = _wind_preset(level, segment)
 	if record.type == "SplitPath":
-		# Fast/wind lane on -3.85 * mirror, smash/chain lane on +3.85 * mirror (central divider occupies [-0.8, +0.8]).
+		# Keep both lane centerlines (x = +-3.6..3.9) clear so simple steering never wedges against the divider;
+		# place wind near fork entry (-8.0) and optional smash/chain clusters along the outer lane corridor (+-5.3..5.6).
 		var fast_x := -3.85 * mirror
-		var smash_x := 3.85 * mirror
-		_add(slots, record, "wind", Vector3(fast_x, 1.85, -14.0), "tailwind" if level < 4 else preset)
+		var outer_smash_x := 5.30 * mirror
+		_add(slots, record, "wind", Vector3(fast_x, 1.85, -8.0), "tailwind" if level < 4 else preset)
 		if level >= 4 and segment % 2 == 1:
-			_add(slots, record, "slime", Vector3(fast_x, 0.05, -23.0))
-		_add_pin_pair(slots, record, smash_x, -7.5)
-		_add_crate_pair(slots, record, smash_x - 0.35 * mirror, -13.0, "light", "medium", mirror)
+			_add(slots, record, "slime", Vector3(-5.35 * mirror, 0.05, -16.5))
+		_add_pin_pair(slots, record, outer_smash_x, -7.5)
+		_add(slots, record, "light", Vector3(outer_smash_x, 0.50, -13.0))
+		_add(slots, record, "medium", Vector3(5.55 * mirror, 0.62, -15.05))
 		if level >= 3:
-			_add(slots, record, "barrel", Vector3(smash_x, 0.65, -17.15))
+			_add(slots, record, "barrel", Vector3(5.50 * mirror, 0.65, -17.15))
 		if level >= 4:
-			_add(slots, record, "heavy", Vector3(smash_x - 0.5 * mirror, 0.73, -22.5))
-		_add(slots, record, "bumper", Vector3(5.35 * mirror, 0.65, -27.5))
+			_add(slots, record, "heavy", Vector3(-5.45 * mirror, 0.73, -21.5))
+		_add(slots, record, "bumper", Vector3(5.55 * mirror, 0.65, -27.5))
 		return
 
 	# Standard guarded encounter chunks: StraightWide (26m), PinballAlley (26m), FunnelGauntlet (30m)
-	_add_pin_pair(slots, record, -2.65 * mirror, -5.2)
-	_add_crate_pair(slots, record, 2.55 * mirror, -10.4, "light", "medium", mirror)
+	# Place pin cluster on -mirror and heavy/bumper/wind/chainable crates on +mirror so both center (x = 0)
+	# and headwind-avoidance (x = -3.8 * mirror) corridors remain unobstructed, and z in [-5.5, -14.5] stays inside FunnelGauntlet rails.
+	_add_pin_pair(slots, record, -2.15 * mirror, -5.2)
+	_add_crate_pair(slots, record, 2.25 * mirror, -9.6, "light", "medium", mirror)
 	if level >= 3:
-		_add(slots, record, "barrel", Vector3(2.90 * mirror, 0.65, -14.55))
+		_add(slots, record, "barrel", Vector3(2.35 * mirror, 0.65, -13.70))
+	_add(slots, record, "bumper", Vector3(4.45 * mirror, 0.65, -17.8))
 	if level >= 4:
-		_add(slots, record, "heavy", Vector3(-2.75 * mirror, 0.73, -20.5))
-	_add(slots, record, "bumper", Vector3(4.3 * mirror, 0.65, -18.5))
-	_add(slots, record, "wind", Vector3(0.0, 1.85, -13.0), preset)
+		_add(slots, record, "heavy", Vector3(2.35 * mirror, 0.73, -19.8))
+	var wind_z := -23.5 if record.type == "FunnelGauntlet" else -20.0
+	_add(slots, record, "wind", Vector3(2.40 * mirror, 1.85, wind_z), preset)
 	if level >= 4 and segment % 2 == 1:
-		_add(slots, record, "slime", Vector3(3.75 * mirror, 0.05, -22.2))
+		_add(slots, record, "slime", Vector3(2.35 * mirror, 0.05, -23.2))
 
 
 static func _plan_sprint_tail(slots: Array[Dictionary], record: Dictionary, mirror: float) -> void:

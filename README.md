@@ -1,6 +1,6 @@
 # 给我滚
 
-Godot 4.6.2 / Jolt 的 3D 物理跑道游戏。每关固定 **30 秒**，关卡可以持续增长，后期通过加长跑道提高难度。用左右侧推控制球，借助真实碰撞、跳跃、星环和场景外力赶到终点。
+Godot 4.6.2 / Jolt 的 3D 物理跑道游戏。每关固定 **30 秒**，首关 **75 米**快速开局，随关卡持续加长并按 **64 米**紧凑分段逐步解锁机关与连锁障碍。用左右侧推控制球，借助真实碰撞、跳跃、星环和场景外力赶到终点。
 
 ## 玩法
 
@@ -46,4 +46,4 @@ python3 -m http.server 8000 --directory web
 - `src/gameplay/physics_effect_queue.gd`：跨帧连锁、统一额外推进与贡献记录。
 - `src/core/loss_cell.gd`：有限目标充能及受控释放。
 
-设计以[无尽构筑规格](docs/superpowers/specs/2026-11-28-endless-emergent-builds-design.md)为准；实施记录见[计划](docs/superpowers/plans/2026-11-29-endless-emergent-builds.md)，标定数据与验收限制见[数值报告](docs/balance/endless-v1-report.md)。旧九关设计已被替代。
+设计以[无尽构筑规格](docs/superpowers/specs/2026-11-28-endless-emergent-builds-design.md)与[前段节奏及分段密度规格](docs/superpowers/specs/2026-12-01-early-track-pacing-and-density-design.md)为准；实施记录见[无尽构筑计划](docs/superpowers/plans/2026-11-29-endless-emergent-builds.md)与[前段节奏计划](docs/superpowers/plans/2026-12-01-early-track-pacing-and-density.md)，标定数据见 [v2 节奏与密度报告](docs/balance/endless-v2-pacing-report.md)（历史基线保留于 [v1 数值报告](docs/balance/endless-v1-report.md)）。旧九关设计已被替代。
