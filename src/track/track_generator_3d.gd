@@ -195,7 +195,7 @@ func has_safe_flight_region(local_pos: Vector3) -> bool:
 		var offset: float = record.entry_z - local_pos.z
 		if not _loaded.has(record.index):
 			return false
-		if record.type == "RampGap" and offset > 14.0 and offset < 20.0 and absf(local_pos.x) < 4.0:
+		if record.type == "RampGap" and offset > 14.0 and offset < 18.2 and absf(local_pos.x) < 4.0:
 			return false
 		if record.type == "NarrowBridge" and absf(local_pos.x) > 1.8:
 			return false
@@ -203,6 +203,34 @@ func has_safe_flight_region(local_pos: Vector3) -> bool:
 			return false
 		return true
 	return false
+
+
+func is_hazard_span(local_pos: Vector3) -> bool:
+	if plan == null:
+		return false
+	var progress := plan.start_z - local_pos.z
+	for record in plan.records_in_range(progress, progress):
+		var offset: float = record.entry_z - local_pos.z
+		if record.type == "RampGap" and offset >= 6.0 and offset <= 19.0:
+			return true
+		if record.type == "NarrowBridge" and offset >= 3.0 and offset <= 20.5:
+			return true
+	return false
+
+
+func resolve_respawn_anchor(fall_local: Vector3, fallback_safe: Vector3, radius: float) -> Vector3:
+	if plan == null:
+		return fallback_safe
+	var fall_prog := clampf(plan.start_z - fall_local.z, 0.0, total_length)
+	var safe_prog := clampf(plan.start_z - fallback_safe.z, 0.0, total_length)
+	var from_p := maxf(0.0, minf(safe_prog, fall_prog) - 1.0)
+	var to_p := minf(total_length, maxf(safe_prog, fall_prog) + 2.0)
+	for record in plan.records_in_range(from_p, to_p):
+		if record.type == "RampGap" and fall_local.z <= record.entry_z - 8.0:
+			return Vector3(0.0, radius + 0.2, record.entry_z - 20.2)
+		if record.type == "NarrowBridge" and fall_local.z <= record.entry_z - 3.0:
+			return Vector3(0.0, radius + 0.2, record.entry_z - 21.2)
+	return fallback_safe
 
 
 func _build_start_platform() -> void:
@@ -290,6 +318,7 @@ func mark_consumed(entity: Node3D) -> void:
 func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
 	mark_consumed(ring)
 	bonus_ring_collected.emit(ring)
+	active_entities.erase(ring)
 
 
 func _roll_crate_tier(level: int, rng: RandomNumberGenerator) -> String:
@@ -375,7 +404,7 @@ func _resolve_rigidbody_clearance(desired: Vector3, z_min: float, z_max: float, 
 func _is_rigidbody_pos_clear(pos: Vector3, is_pin: bool = false) -> bool:
 	var p2 := Vector2(pos.x, pos.z)
 	for other in active_entities:
-		if other is RigidBody3D and is_instance_valid(other):
+		if is_instance_valid(other) and other is RigidBody3D:
 			if absf(pos.y - other.position.y) >= MIN_RB_LAYER_DIFF_Y:
 				continue
 			var req_clearance := MIN_PIN_CLEARANCE_XZ if (is_pin and other is WoodenPin) else MIN_RB_CLEARANCE_XZ
@@ -464,5 +493,8 @@ func advance_rings(delta: float, racing: bool, ball: PlayerBall3D, previous_loca
 		if not is_instance_valid(entity) or entity.is_queued_for_deletion() or not entity is AerialBonusRing:
 			continue
 		entity.advance_lifetime(delta, racing)
+		if entity.is_queued_for_deletion():
+			active_entities.erase(entity)
+			continue
 		if racing:
 			entity.sweep_collect(ball, from_world, to_world)

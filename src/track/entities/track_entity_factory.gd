@@ -40,8 +40,10 @@ static func create_shield_brute(pos: Vector3) -> ShieldBrute:
 	return n
 
 
-static func create_boost_pad(pos: Vector3) -> BoostPad:
+static func create_boost_pad(pos: Vector3, width: float = 2.4, impulse_per_kg: float = BoostPad.BOOST_IMPULSE_PER_KG) -> BoostPad:
 	var n := BoostPad.new()
+	n.pad_width = width
+	n.impulse_per_kg = impulse_per_kg
 	n.position = pos
 	return n
 

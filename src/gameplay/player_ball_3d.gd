@@ -43,6 +43,7 @@ var _slime_zone_count: int = 0
 var _stuck_timer: float = 0.0
 var _air_time: float = 0.0
 var _surface_support_timer: float = 0.0
+var _launch_ramp_timer: float = 0.0
 var _elevated_landing_impact: bool = false
 var _peak_downward_speed: float = 0.0
 var _rail_bounce_cooldown: float = 0.0
@@ -512,6 +513,7 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_air_time = 0.0
 	_surface_support_timer = 0.0
 	_elevated_landing_impact = false
+	_launch_ramp_timer = 0.0
 	_peak_downward_speed = 0.0
 	_rail_bounce_cooldown = 0.0
 	_obstacle_bounce_cooldown = 0.0
@@ -641,6 +643,8 @@ func _flush_pending_contact_events() -> void:
 			event_gate._environment[ctx.entity_id] = int(collider.get_meta("environment_displacement_tick"))
 		if ctx.kind == "floor":
 			_surface_support_timer = SURFACE_SUPPORT_GRACE
+			if collider.is_in_group("launch_ramp"):
+				_launch_ramp_timer = SURFACE_SUPPORT_GRACE
 			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
 				_landing_context = ctx
 		elif ctx.kind in ["movable", "heavy"]:
@@ -768,8 +772,9 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 			freeze = false
 			var respawn_local := last_safe_pos + Vector3(0.0, 1.2, 0.0)
 			_set_ball_world_pos(_to_track_world(respawn_local))
-			linear_velocity = (-track_basis.z) * 6.5
-			angular_velocity = Vector3.ZERO
+			var launch_speed := 7.5
+			linear_velocity = (-track_basis.z) * launch_speed
+			angular_velocity = (-track_basis.x) * (launch_speed / maxf(0.2, current_radius))
 			_saved_velocity_pre_step = linear_velocity
 			respawn_state_changed.emit(false)
 		_update_hud_ring_indicators(0.0)
@@ -777,13 +782,17 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 
 	var world_pos := _get_ball_world_pos()
 	var local_pos := _to_track_local(world_pos)
+	var generator := track_reference.get_parent() as TrackGenerator3D if _has_valid_track_reference() else null
 
 	# Check fall below track abyss in track-local coordinates
 	if local_pos.y < safe_floor_y - FALL_Y_OFFSET:
+		if generator != null:
+			last_safe_pos = generator.resolve_respawn_anchor(local_pos, last_safe_pos, current_radius)
 		is_respawning = true
 		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()
 		_surface_support_timer = 0.0
+		_launch_ramp_timer = 0.0
 		_elevated_landing_impact = false
 		respawn_time_left = RESPAWN_DURATION
 		linear_velocity = Vector3.ZERO
@@ -793,15 +802,16 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		respawn_state_changed.emit(true)
 		return
 
-	# Update safe respawn anchor when comfortably near floor center in track-local space
+	# Update safe respawn anchor only on flat main-deck slabs outside ramp/bridge hazard spans
 	if local_pos.y >= safe_floor_y - 0.5 and local_pos.y <= safe_floor_y + current_radius + 0.6:
 		if absf(local_pos.x) <= 3.0:
-			var generator := track_reference.get_parent() as TrackGenerator3D if _has_valid_track_reference() else null
 			if generator != null:
-				var support := generator.support_at(local_pos, current_radius)
-				if not support.is_empty():
-					var floor_pos := generator.world_to_track_local(support.position)
-					last_safe_pos = Vector3(local_pos.x, floor_pos.y + current_radius + 0.2, local_pos.z)
+				if not generator.is_hazard_span(local_pos):
+					var support := generator.support_at(local_pos, current_radius)
+					if not support.is_empty() and support.normal.dot(track_basis.y) >= 0.995:
+						var floor_pos := generator.world_to_track_local(support.position)
+						if absf(floor_pos.y - safe_floor_y) <= 0.15:
+							last_safe_pos = Vector3(local_pos.x, floor_pos.y + current_radius + 0.2, local_pos.z)
 			else:
 				last_safe_pos = Vector3(0.0, safe_floor_y + current_radius + 0.2, local_pos.z)
 
@@ -821,9 +831,15 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 	var drive_mult := synergy_bus.stats.get_stat("forward_drive_mult") if synergy_bus != null else 1.0
 	if _has_valid_track_reference():
 		apply_central_force((-track_basis.z) * (3.2 * drive_mult * mass))
+		if _launch_ramp_timer > 0.0:
+			var forward_dir := -track_basis.z
+			var forward_spd := linear_velocity.dot(forward_dir)
+			if forward_spd < 11.8:
+				apply_central_force(forward_dir * ((11.8 - forward_spd) * 7.5 * mass))
 	elif synergy_bus != null and absf(drive_mult - 1.0) > 0.01:
 		var extra_accel := (drive_mult - 1.0) * 4.2
 		apply_central_force(Vector3(0.0, 0.0, -extra_accel * mass))
+	_launch_ramp_timer = maxf(0.0, _launch_ramp_timer - delta)
 
 	# Low-speed stuck protection
 	if linear_velocity.length() < STUCK_SPEED_THRESHOLD:

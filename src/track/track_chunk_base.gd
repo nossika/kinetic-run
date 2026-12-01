@@ -403,7 +403,8 @@ func _build_ramp_gap() -> void:
 		Vector3(STANDARD_WIDTH, FLOOR_THICKNESS, 8.0),
 		Color(0.99, 0.97, 0.93)
 	)
-	_add_sloped_wave_segment(6.5, 0.48, 0.0, -8.0, 1.85, -14.0, Color(1.01, 0.95, 0.87))
+	var ramp_slab := _add_sloped_wave_segment(6.5, 0.48, 0.0, -8.0, 1.50, -14.0, Color(1.01, 0.95, 0.87))
+	ramp_slab.add_to_group("launch_ramp")
 	_add_floor_slab(
 		Vector3(-5.125, -FLOOR_THICKNESS * 0.5, -14.0),
 		Vector3(2.25, FLOOR_THICKNESS, 12.0),
@@ -413,6 +414,11 @@ func _build_ramp_gap() -> void:
 		Vector3(5.125, -FLOOR_THICKNESS * 0.5, -14.0),
 		Vector3(2.25, FLOOR_THICKNESS, 12.0),
 		Color(0.96, 0.92, 0.86)
+	)
+	_add_floor_slab(
+		Vector3(0.0, -FLOOR_THICKNESS * 0.5, -19.1),
+		Vector3(8.0, FLOOR_THICKNESS, 1.8),
+		Color(0.99, 0.97, 0.93)
 	)
 	_add_floor_slab(
 		Vector3(0.0, -FLOOR_THICKNESS * 0.5, -24.0),

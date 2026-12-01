@@ -9,6 +9,7 @@ func run() -> void:
 	await _test_vertical_gravity_zero_roll_and_slope_stability()
 	await _test_deterministic_seed_across_levels_and_legendary_exclusion()
 	await _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions()
+	await _test_ramp_gap_central_jump_and_forward_respawn()
 
 
 func _test_main_scene_boots_and_rolls_forward() -> void:
@@ -287,9 +288,11 @@ func _test_vertical_gravity_zero_roll_and_slope_stability() -> void:
 	# while keeping 20kg ShieldBrutes stationary everywhere.
 	var active_wind_zones: Array[WindZone] = []
 	for ent in world.track_generator.active_entities:
-		if ent is WindZone and is_instance_valid(ent):
+		if not is_instance_valid(ent):
+			continue
+		if ent is WindZone:
 			active_wind_zones.append(ent as WindZone)
-		elif ent is AerialBonusRing and is_instance_valid(ent):
+		elif ent is AerialBonusRing:
 			var abr := ent as AerialBonusRing
 			if abr.position.y >= 4.4:
 				assert_false(
@@ -541,5 +544,124 @@ func _test_run_report_reset() -> void:
 		world.simulate_race_step(35.0)
 		assert_eq(world.telemetry.history.size(), 1, "Second run only reports its own failed level")
 		assert_true(world.summary_panel._stats_label.text.contains("最近1关坠落0次"), "Summary cannot inherit previous run falls")
+	world.queue_free()
+	await scene_tree.process_frame
+
+
+func _test_ramp_gap_central_jump_and_forward_respawn() -> void:
+	var world := GameWorld3D.new()
+	scene_tree.root.add_child(world)
+	await scene_tree.process_frame
+	world.set_physics_process(false)
+
+	# 1. Exact user seed 672559 Level 3 starts with RampGap at entry_z = 0.0.
+	# Even entering off-center at x = 2.0m from 0 m/s standstill clears the gap and triggers a land event.
+	world.restart_run_with_seed_text("672559")
+	world._start_level(3)
+	assert_eq(world.track_generator.plan.chunk_at(0).type, "RampGap", "Seed 672559 Level 3 opens with RampGap")
+	world.player_ball.reset_for_track(
+		world.track_generator.track_local_to_world(Vector3(2.0, world.player_ball.current_radius + 0.15, -1.5))
+	)
+	await scene_tree.physics_frame
+	for _f in range(180):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	var after_jump_local := world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_false(world.player_ball.is_respawning, "Off-center RampGap launch does not fall into gap")
+	assert_eq(int(world.telemetry.current.events.get("fall", 0)), 0, "Zero falls when rolling over opening RampGap")
+	assert_gt(after_jump_local.y, 0.2, "Ball stays supported on top of landing deck after RampGap jump")
+	assert_lt(after_jump_local.z, -21.0, "Ball clears opening RampGap onto landing deck")
+	assert_gt(int(world.telemetry.current.events.get("land", 0)), 0, "Opening RampGap jump still qualifies a land physics event")
+
+	# 1b. Rugby (highest drag 0.32) and light_shell + air_ignition (exact screenshot build) also clear opening RampGap cleanly.
+	var catalog := UpgradeCatalog.new()
+	world.open_start_screen("672559")
+	var rugby_idx := 0
+	for i in range(world.current_starter_balls.size()):
+		if world.current_starter_balls[i].shape_type == "rugby":
+			rugby_idx = i
+			break
+	world.select_starter_ball(rugby_idx)
+	world.synergy_bus.apply_upgrade(catalog.get_upgrade("light_shell"))
+	world.synergy_bus.apply_upgrade(catalog.get_upgrade("air_ignition"))
+	world._start_level(3)
+	await scene_tree.physics_frame
+	for _f in range(180):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	var rugby_after_local := world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_eq(int(world.telemetry.current.events.get("fall", 0)), 0, "Rugby with light_shell + air_ignition clears opening RampGap with zero falls")
+	assert_lt(rugby_after_local.z, -21.0, "Rugby clears opening RampGap onto landing deck")
+
+	# 1c. Even entering the RampGap foot at crawl speed (1.5 m/s at z = -7.6m, having missed all prior boosts) clears the gap cleanly.
+	world._start_level(3)
+	world.player_ball.reset_for_track(
+		world.track_generator.track_local_to_world(Vector3(0.0, world.player_ball.current_radius + 0.05, -7.6))
+	)
+	world.player_ball.linear_velocity = (-world.track_generator.get_track_root().global_transform.basis.z.normalized()) * 1.5
+	await scene_tree.physics_frame
+	for _f in range(150):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	var crawl_after_local := world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_eq(int(world.telemetry.current.events.get("fall", 0)), 0, "Crawl-speed entry onto RampGap ramp still clears the gap")
+	assert_lt(crawl_after_local.z, -21.0, "Crawl-speed RampGap entry lands past the gap")
+
+	# 2. Climbing RampGap slope must not record slope as last_safe_pos, and falling into RampGap
+	# respawns forward onto the post-gap flat landing deck with zero repeat fall loop.
+	world._start_level(3)
+	await scene_tree.physics_frame
+	world.player_ball.global_position = world.track_generator.track_local_to_world(
+		Vector3(0.0, 0.35 + world.player_ball.current_radius, -9.8)
+	)
+	for _f in range(3):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	assert_gt(world.player_ball.last_safe_pos.z, -7.5, "RampGap upward slope does not overwrite last_safe_pos")
+
+	world.player_ball.global_position = world.track_generator.track_local_to_world(Vector3(0.0, -9.5, -16.0))
+	world.simulate_race_step(1.0 / 60.0)
+	assert_true(world.player_ball.is_respawning, "Dropping into RampGap abyss starts respawn")
+	assert_eq(int(world.telemetry.current.events.get("fall", 0)), 1, "Fall into RampGap increments fall count once")
+
+	for _f in range(75):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	assert_false(world.player_ball.is_respawning, "Respawn completes after 1.2s penalty")
+	var restored_local := world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_lt(restored_local.z, -18.5, "RampGap fall respawns forward onto post-gap landing deck")
+	assert_lt(absf(restored_local.x), 0.25, "Forward respawn centers ball on landing deck")
+
+	for _f in range(90):
+		world.simulate_race_step(1.0 / 60.0)
+		await scene_tree.physics_frame
+	var post_roll_local := world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_eq(int(world.telemetry.current.events.get("fall", 0)), 1, "Ball never loops into a second RampGap fall after respawn")
+	assert_lt(post_roll_local.z, -25.0, "Ball continues rolling smoothly down the track after forward respawn")
+
+	# 3. NarrowBridge fall also advances respawn anchor onto the wide post-bridge exit slab.
+	var found_nb := {}
+	for candidate_seed in range(1001, 1060):
+		var probe_plan := LevelPlan.create(4, candidate_seed)
+		for idx in range(6):
+			var rec := probe_plan.chunk_at(idx)
+			if not rec.is_empty() and rec.type == "NarrowBridge":
+				found_nb = {"seed": candidate_seed, "record": rec}
+				break
+		if not found_nb.is_empty():
+			break
+	assert_false(found_nb.is_empty(), "Located deterministic NarrowBridge seed for respawn check")
+	if not found_nb.is_empty():
+		world.restart_run(int(found_nb.seed))
+		world._start_level(4)
+		var nb_rec: Dictionary = found_nb.record
+		var bridge_anchor := world.track_generator.resolve_respawn_anchor(
+			Vector3(3.8, -9.5, float(nb_rec.entry_z) - 12.0),
+			Vector3(0.0, 0.75, float(nb_rec.entry_z) - 1.5),
+			world.player_ball.current_radius
+		)
+		assert_approx(bridge_anchor.z, float(nb_rec.entry_z) - 21.2, 0.05, "NarrowBridge fall resolves forward onto wide exit slab")
+		assert_approx(bridge_anchor.x, 0.0, 0.01, "NarrowBridge forward respawn centers X at 0.0")
+
 	world.queue_free()
 	await scene_tree.process_frame

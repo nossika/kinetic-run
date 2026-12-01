@@ -17,7 +17,12 @@ static func plan_slots(record: Dictionary, level: int, segment: int, role: int, 
 
 
 static func _plan_launch_role(slots: Array[Dictionary], record: Dictionary, mirror: float, rng: RandomNumberGenerator) -> void:
-	_add(slots, record, "boost", Vector3(rng.randf_range(-0.35, 0.35), 0.06, -2.6))
+	var boost_jitter := rng.randf_range(-0.35, 0.35)
+	if record.type == "RampGap":
+		# Center a wide 5.6m boost strip across the entry apron (-2.6m) so off-center ramp approaches never miss the boost.
+		_add(slots, record, "boost", Vector3(0.0, 0.06, -2.6), "wide")
+	else:
+		_add(slots, record, "boost", Vector3(boost_jitter, 0.06, -2.6))
 	if record.type == "WaveHills":
 		# WaveHills provides 2 natural hill crests; keep ground rigidbodies on the flat middle valley (z in [-16.5, -13.5]).
 		_add(slots, record, "ring", Vector3(0.0, 2.8, -9.6))
@@ -25,9 +30,9 @@ static func _plan_launch_role(slots: Array[Dictionary], record: Dictionary, mirr
 		_add(slots, record, "light", Vector3(1.85 * mirror, 0.50, -15.0))
 		_add(slots, record, "light", Vector3(3.92 * mirror, 0.50, -15.0))
 	elif record.type == "RampGap":
-		# RampGap provides 1 central ramp + 1 side spring (= 2 launch opportunities); landing deck is flat y = 0 for z in [-28, -20].
+		# RampGap provides 1 central ramp + 1 side spring (= 2 launch opportunities); landing deck is flat y = 0 past -18.2m.
 		_add(slots, record, "spring", Vector3(5.1 * mirror, 0.0, -7.0))
-		_add(slots, record, "ring", Vector3(0.0, 2.8, -16.5))
+		_add(slots, record, "ring", Vector3(0.0, 2.50, -16.2))
 		_add_pin_triangle(slots, record, -2.55 * mirror, -23.2)
 		_add(slots, record, "light", Vector3(2.55 * mirror, 0.50, -23.2))
 	else:
@@ -163,7 +168,7 @@ static func populate(_chunk: TrackChunkBase, record: Dictionary) -> Array[Node3D
 			"light", "medium":
 				entity = TrackEntityFactory.create_wooden_pin(pos) if slot.variant == "pin" else TrackEntityFactory.create_crate(pos, slot.kind, 24.0 if slot.kind == "medium" else -12.0)
 			"heavy": entity = TrackEntityFactory.create_shield_brute(pos)
-			"boost": entity = TrackEntityFactory.create_boost_pad(pos)
+			"boost": entity = TrackEntityFactory.create_boost_pad(pos, 5.2 if slot.variant == "wide" else 2.4)
 			"spring": entity = TrackEntityFactory.create_spring_pad(pos)
 			"ring": entity = TrackEntityFactory.create_aerial_bonus_ring(pos)
 			"bumper": entity = TrackEntityFactory.create_pinball_bumper(pos)
