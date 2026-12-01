@@ -1,6 +1,8 @@
 class_name LevelPlan
 extends RefCounted
 
+const SEGMENT_LENGTH := 64.0
+const SLOTS_PER_SEGMENT := 3
 const LENGTHS := {"StraightWide": 26.0, "WaveHills": 30.0, "NarrowBridge": 24.0,
 	"SplitPath": 32.0, "RampGap": 28.0, "PinballAlley": 26.0, "FunnelGauntlet": 30.0}
 var level: int
@@ -17,19 +19,19 @@ static func create(p_level: int, p_seed: int) -> LevelPlan:
 	plan.finish_z = plan.start_z - plan.total_length
 	return plan
 
-# Four addressable slots per 100m. No prefix walk or unbounded cache.
+# Three addressable slots per 64m segment. No prefix walk or unbounded cache.
 func chunk_at(index: int) -> Dictionary:
 	if index < 0:
 		return {}
 	@warning_ignore("integer_division")
-	var records := _segment(index / 4)
-	var slot := index % 4
+	var records := _segment(index / SLOTS_PER_SEGMENT)
+	var slot := index % SLOTS_PER_SEGMENT
 	return records[slot] if slot < records.size() else {}
 
 func records_in_range(from_m: float, to_m: float) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var first := maxi(0, int(floor(from_m / 100.0)))
-	var last := mini(int(ceil(total_length / 100.0)) - 1, int(floor(to_m / 100.0)))
+	var first := maxi(0, int(floor(from_m / SEGMENT_LENGTH)))
+	var last := mini(int(ceil(total_length / SEGMENT_LENGTH)) - 1, int(floor(to_m / SEGMENT_LENGTH)))
 	for segment in range(first, last + 1):
 		for record in _segment(segment):
 			if record.to_m > from_m and record.from_m <= to_m:
@@ -38,34 +40,51 @@ func records_in_range(from_m: float, to_m: float) -> Array[Dictionary]:
 
 func _segment(segment: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var begin := float(segment) * 100.0
-	var end := minf(total_length, begin + 100.0)
+	var begin := float(segment) * SEGMENT_LENGTH
+	var end := minf(total_length, begin + SEGMENT_LENGTH)
 	if begin >= end:
 		return result
 	var rng := RandomNumberGenerator.new()
 	rng.seed = RunState._splitmix32(RunState.derive_track_seed(run_seed, level) ^ (segment * 73856093) ^ BalanceConfig.RULE_VERSION.hash())
-	var types: Array[String] = ["StraightWide", "StraightWide", "StraightWide"]
-	if level >= 3:
-		types[0] = ["StraightWide", "WaveHills", "RampGap"][rng.randi_range(0, 2)]
-	if level >= 4:
-		types[1] = ["StraightWide", "PinballAlley", "FunnelGauntlet"][rng.randi_range(0, 2)]
-	if level >= 5:
-		types[2] = ["StraightWide", "NarrowBridge", "SplitPath"][rng.randi_range(0, 2)]
-		if types[2] == "NarrowBridge" and segment % 5 != 0:
-			types[2] = "StraightWide"
+	var types := _roll_segment_types(segment, rng)
+	var is_partial_tail := end < begin + SEGMENT_LENGTH
 	var cursor := begin
-	for role in range(3):
+	for role in range(2):
 		var kind := types[role]
 		var length_m: float = LENGTHS[kind]
 		if cursor + length_m > end:
-			break
-		var record := _record(segment * 4 + role, kind, cursor, length_m)
+			if is_partial_tail and end - cursor >= 26.0:
+				kind = "PinballAlley" if (level >= 2 and role == 1) else "StraightWide"
+				length_m = LENGTHS[kind]
+			else:
+				break
+		var record := _record(segment * SLOTS_PER_SEGMENT + role, kind, cursor, length_m)
 		record.slots = TrackPopulation.plan_slots(record, level, segment, role, rng)
 		result.append(record)
 		cursor += length_m
 	if end > cursor:
-		result.append(_record(segment * 4 + result.size(), "SafeStraight", cursor, end - cursor))
+		var tail_record := _record(segment * SLOTS_PER_SEGMENT + result.size(), "SafeStraight", cursor, end - cursor)
+		if is_equal_approx(end, total_length) and tail_record.length >= 10.0:
+			tail_record.slots = TrackPopulation.plan_slots(tail_record, level, segment, 2, rng)
+		result.append(tail_record)
 	return result
+
+func _roll_segment_types(segment: int, rng: RandomNumberGenerator) -> Array[String]:
+	if level == 1:
+		var first: String = ["StraightWide", "WaveHills"][rng.randi_range(0, 1)]
+		var second: String = "WaveHills" if first == "StraightWide" else "StraightWide"
+		return [first, second]
+	var role0: String = ["StraightWide", "WaveHills", "RampGap"][rng.randi_range(0, 2)]
+	var role1: String = "StraightWide"
+	if level == 2:
+		role1 = ["StraightWide", "PinballAlley"][rng.randi_range(0, 1)]
+	elif level == 3:
+		role1 = ["StraightWide", "PinballAlley", "FunnelGauntlet", "SplitPath"][rng.randi_range(0, 3)]
+	else:
+		role1 = ["StraightWide", "PinballAlley", "FunnelGauntlet", "SplitPath", "NarrowBridge"][rng.randi_range(0, 4)]
+		if role1 == "NarrowBridge" and segment % 3 != 1:
+			role1 = "StraightWide"
+	return [role0, role1]
 
 func _record(index: int, kind: String, progress: float, length_m: float) -> Dictionary:
 	return {"index": index, "id": "%s:%s:%s:%s" % [BalanceConfig.RULE_VERSION, run_seed, level, index],
@@ -73,9 +92,9 @@ func _record(index: int, kind: String, progress: float, length_m: float) -> Dict
 		"entry_z": start_z - progress, "exit_z": start_z - progress - length_m, "slots": []}
 
 func get_opportunities() -> Dictionary:
-	# Capability guarantees from the teaching template, not a scan of an infinite plan.
-	return {"land": level >= 3, "rebound": true, "smash": level >= 2,
-		"boost": true, "ring": level >= 3, "air": level >= 3, "wind": level >= 5}
+	# Capability guarantees from the progression template, not a scan of an infinite plan.
+	return {"land": true, "rebound": true, "smash": true,
+		"boost": true, "ring": true, "air": true, "wind": level >= 2}
 
 func extra_ring_slots(chunk_index: int) -> Array[Dictionary]:
 	var record := chunk_at(chunk_index)

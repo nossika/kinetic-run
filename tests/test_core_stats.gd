@@ -69,9 +69,9 @@ func _test_run_state_length_progression_and_timer() -> void:
 	if run_script == null:
 		return
 
-	assert_approx(run_script.target_length_for_level(1), 120.0, 0.01, "Level 1 length is 120m")
-	assert_approx(run_script.target_length_for_level(5), 200.0, 0.01, "Level 5 length is 200m")
-	assert_approx(run_script.target_length_for_level(10), 325.0, 0.01, "Level 10 length is 325m")
+	assert_approx(run_script.target_length_for_level(1), 75.0, 0.01, "Level 1 length is 75m")
+	assert_approx(run_script.target_length_for_level(5), 155.0, 0.01, "Level 5 length is 155m")
+	assert_approx(run_script.target_length_for_level(10), 280.0, 0.01, "Level 10 length is 280m")
 
 	for lvl in range(1, 12):
 		assert_gt(

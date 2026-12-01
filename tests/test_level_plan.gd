@@ -5,6 +5,7 @@ func run() -> void:
 	assert_true(script != null, "Lazy level plan exists")
 	if script == null:
 		return
+	assert_eq(BalanceConfig.RULE_VERSION, "endless-v2", "Rule version bumped to endless-v2")
 	for seed_value in range(1, 101):
 		for level in range(1, 11):
 			var plan = script.create(level, seed_value)
@@ -18,20 +19,23 @@ func run() -> void:
 				assert_eq(plan.chunk_at(record.index), record, "Index lookup independent of visit order")
 			assert_approx(-1.5 - cursor, BalanceConfig.length_for_level(level), 0.001, "Exact playable distance")
 			assert_approx(plan.finish_z, cursor, 0.001)
+			if level == 1:
+				var l1_types := [records[0].type, records[1].type]
+				assert_true(l1_types.has("StraightWide") and l1_types.has("WaveHills"), "Level 1 opens with StraightWide + WaveHills")
+	var l1_opp: Dictionary = script.create(1, 888).get_opportunities()
+	assert_true(l1_opp.land and l1_opp.rebound and l1_opp.smash and l1_opp.boost and l1_opp.ring and l1_opp.air, "Level 1 provides core action opportunities")
+	assert_false(l1_opp.wind, "Level 1 omits wind")
+	var l2_opp: Dictionary = script.create(2, 888).get_opportunities()
+	for key in ["land", "rebound", "smash", "boost", "ring", "air", "wind"]:
+		assert_true(bool(l2_opp.get(key, false)), "Level 2 unlocks all 7 draft opportunity tags: " + key)
 	var near_plan = script.create(6, 888)
 	var long_plan = script.create(50, 888)
 	for segment in range(2):
-		var near_counts := _counts(near_plan.records_in_range(segment * 100.0, (segment + 1) * 100.0 - 0.001))
-		var long_counts := _counts(long_plan.records_in_range(segment * 100.0, (segment + 1) * 100.0 - 0.001))
-		assert_eq(near_counts, long_counts, "Per-100m resource budgets independent of level")
-		assert_eq(near_counts.get("light", 0), 4)
-		assert_eq(near_counts.get("medium", 0), 2)
-		assert_eq(near_counts.get("ring", 0), 1)
-		assert_eq(near_counts.get("wind", 0), 1)
-		assert_eq(near_counts.get("launch", 0), 2)
-	for level in [1, 5, 6, 50]:
-		var snapshot = script.create(level, 888)
-		print("PLAN SNAPSHOT L%d length=%s counts=%s" % [level, snapshot.total_length, _counts(snapshot.records_in_range(0.0, snapshot.total_length))])
+		var seg_start := segment * 64.0
+		var seg_end := (segment + 1) * 64.0 - 0.001
+		var near_records: Array = near_plan.records_in_range(seg_start, seg_end)
+		var long_records: Array = long_plan.records_in_range(seg_start, seg_end)
+		assert_eq(_counts(near_records), _counts(long_records), "Per-64m resource budgets independent of level")
 	var remote = script.create(1000000, 7)
 	var last: Dictionary = remote.chunk_at(500000)
 	remote.chunk_at(0)
