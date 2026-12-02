@@ -42,7 +42,7 @@ func _build_weight_visuals() -> void:
 	ClayMeshBuilder.attach_clay_eyes(self, Vector3(0.0, 0.06, 0.68), 0.28, 0.068, true)
 	if DisplayServer.get_name() == "headless":
 		return
-	var iron_mat := MaterialLibrary.make_cast_iron_material(Color(0.36, 0.38, 0.44))
+	var iron_mat := MaterialLibrary.make_cast_iron_material(MaterialLibrary.COLOR_NEG_BRUTE_IRON)
 
 	# Smooth 28-segment plump roly-poly clay-iron kettlebell body (replaces harsh 8-sided octagon)
 	var base_inst := MeshInstance3D.new()
@@ -68,7 +68,7 @@ func _build_weight_visuals() -> void:
 	grip_torus.outer_radius = 0.25
 	grip_torus.rings = 24
 	grip_torus.ring_segments = 14
-	var grip_mat := MaterialLibrary.make_silicone_soft_material(Color(0.92, 0.78, 0.52))
+	var grip_mat := MaterialLibrary.make_silicone_soft_material(Color(0.86, 0.34, 0.30))
 	grip_torus.material = grip_mat
 	RenderHelper.attach_mesh(grip_inst, grip_torus)
 	grip_inst.position = Vector3(0.0, 0.52, 0.0)

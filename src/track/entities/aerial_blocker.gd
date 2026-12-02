@@ -92,7 +92,7 @@ func _build_mag_iron_visuals() -> void:
 	if DisplayServer.get_name() != "headless":
 		var cube_inst := MeshInstance3D.new()
 		var rbox := ClayMeshBuilder.make_rounded_box(Vector3(1.25, 1.25, 1.25), 0.22, 3)
-		var mat := MaterialLibrary.make_cast_iron_material(Color(0.40, 0.43, 0.50))
+		var mat := MaterialLibrary.make_cast_iron_material(MaterialLibrary.COLOR_NEG_MAG_IRON)
 		ClayMeshBuilder.assign_mesh(cube_inst, rbox, mat)
 		add_child(cube_inst)
 
@@ -106,7 +106,7 @@ func _build_mag_iron_visuals() -> void:
 		mag_torus.outer_radius = 0.78
 		mag_torus.rings = 28
 		mag_torus.ring_segments = 14
-		mag_torus.material = MaterialLibrary.make_frosted_acrylic_material(Color(0.62, 0.84, 0.96, 0.76))
+		mag_torus.material = MaterialLibrary.make_frosted_acrylic_material(Color(0.92, 0.36, 0.34, 0.76))
 		RenderHelper.attach_mesh(_mag_ring, mag_torus)
 	add_child(_mag_ring)
 
@@ -121,7 +121,7 @@ func _build_balloon_visuals() -> void:
 	balloon_mesh.height = 1.44
 	balloon_mesh.radial_segments = 28
 	balloon_mesh.rings = 16
-	balloon_mesh.material = MaterialLibrary.make_silicone_soft_material(Color(0.98, 0.64, 0.50))
+	balloon_mesh.material = MaterialLibrary.make_silicone_soft_material(MaterialLibrary.COLOR_NEG_BALLOON)
 	RenderHelper.attach_mesh(balloon_inst, balloon_mesh)
 	add_child(balloon_inst)
 
@@ -131,7 +131,7 @@ func _build_balloon_visuals() -> void:
 	knot_torus.outer_radius = 0.13
 	knot_torus.rings = 16
 	knot_torus.ring_segments = 10
-	knot_torus.material = MaterialLibrary.make_silicone_soft_material(Color(0.94, 0.54, 0.40))
+	knot_torus.material = MaterialLibrary.make_silicone_soft_material(Color(0.78, 0.20, 0.18))
 	RenderHelper.attach_mesh(knot_inst, knot_torus)
 	knot_inst.position = Vector3(0.0, -0.74, 0.0)
 	add_child(knot_inst)

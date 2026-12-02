@@ -2,6 +2,7 @@ extends TestBase
 
 
 func run() -> void:
+	_test_semantic_color_coding()
 	await _test_crate_tiers_and_slime_momentum_thresholds()
 	await _test_shield_brute_rigidbody_and_slime_zone()
 	await _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain()
@@ -1048,3 +1049,80 @@ func _wave_context(ball: PlayerBall3D, origin: Vector3) -> PhysicsEventContext:
 	ctx.wave_radius = 6.5
 	ctx.root_speed = maxf(10.0, ctx.speed)
 	return ctx
+
+
+func _test_semantic_color_coding() -> void:
+	var mat_script: GDScript = load("res://src/core/material_library.gd")
+	var factory_script: GDScript = load("res://src/track/entities/track_entity_factory.gd")
+	assert_true(mat_script != null and factory_script != null, "MaterialLibrary and factory exist")
+	if mat_script == null or factory_script == null:
+		return
+
+	assert_true(
+		ResourceLoader.exists(mat_script.TEX_BARREL_TAILWIND_GREEN),
+		"Green tailwind barrel texture exists"
+	)
+
+	# Positive green palette checks (green dominates red)
+	for pos_col in [
+		mat_script.COLOR_POS_BOOST_PAD,
+		mat_script.COLOR_POS_RING,
+		mat_script.COLOR_POS_TRAIL_RING,
+		mat_script.COLOR_POS_SPRING,
+		mat_script.COLOR_POS_BARREL,
+	]:
+		assert_gt(pos_col.g, pos_col.r + 0.20, "Positive item color is distinctly green: " + str(pos_col))
+
+	# Negative red palette checks (red dominates green)
+	for neg_col in [
+		mat_script.COLOR_NEG_SLIME_ZONE,
+		mat_script.COLOR_NEG_BOUNCER_OUTER,
+		mat_script.COLOR_NEG_BOUNCER_CORE,
+		mat_script.COLOR_NEG_CRATE_LIGHT,
+		mat_script.COLOR_NEG_CRATE_HEAVY,
+		mat_script.COLOR_NEG_PIN_BODY,
+		mat_script.COLOR_NEG_PIN_STRIPE,
+		mat_script.COLOR_NEG_BALLOON,
+		mat_script.COLOR_NEG_MAG_IRON,
+		mat_script.COLOR_NEG_BRUTE_IRON,
+	]:
+		assert_gt(neg_col.r, neg_col.g + 0.20, "Negative hazard/obstacle color is distinctly red: " + str(neg_col))
+
+	assert_gt(
+		mat_script.COLOR_NEUTRAL_BUMPER.r,
+		mat_script.COLOR_NEUTRAL_BUMPER.b + 0.30,
+		"Neutral bumper bounce ring uses warm apricot tint"
+	)
+
+	var barrel_mat: StandardMaterial3D = mat_script.make_retro_barrel_material()
+	assert_gt(barrel_mat.albedo_color.g, barrel_mat.albedo_color.r, "Intact barrel material uses green palette")
+	var light_crate_mat: StandardMaterial3D = mat_script.make_wood_crate_material(false)
+	var heavy_crate_mat: StandardMaterial3D = mat_script.make_wood_crate_material(true)
+	assert_gt(light_crate_mat.albedo_color.r, light_crate_mat.albedo_color.g + 0.20, "Light crate material is coral red")
+	assert_gt(heavy_crate_mat.albedo_color.r, heavy_crate_mat.albedo_color.g + 0.20, "Heavy crate material is brick red")
+	var red_jelly: StandardMaterial3D = mat_script.make_jelly_outer_material(mat_script.COLOR_NEG_BOUNCER_OUTER)
+	var jelly_outline: Color = (red_jelly.next_pass as ShaderMaterial).get_shader_parameter("outline_color")
+	assert_gt(jelly_outline.r, jelly_outline.g, "Jelly outline derives from tint color instead of hardcoded green")
+
+	var tw_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "tailwind")
+	var up_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "updraft")
+	var hw_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "headwind")
+	var dd_l_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "high_downdraft_left")
+	var dd_r_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "high_downdraft_right")
+	var cw_l_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "cross_left")
+	var cw_wind = factory_script.create_wind_zone(Vector3.ZERO, Vector3(6, 4, 12), "cross_right")
+	assert_gt(tw_wind.wind_tint.g, tw_wind.wind_tint.r + 0.20, "Tailwind tint is green")
+	assert_gt(up_wind.wind_tint.g, up_wind.wind_tint.r + 0.20, "Updraft tint is green")
+	assert_gt(hw_wind.wind_tint.r, hw_wind.wind_tint.g + 0.20, "Headwind tint is red")
+	assert_gt(dd_l_wind.wind_tint.r, dd_l_wind.wind_tint.g + 0.20, "Left downdraft tint is red")
+	assert_gt(dd_r_wind.wind_tint.r, dd_r_wind.wind_tint.g + 0.20, "Right downdraft tint is red")
+	assert_lt(absf(cw_l_wind.wind_tint.r - cw_l_wind.wind_tint.g), 0.16, "Left crosswind tint stays warm neutral")
+	assert_lt(absf(cw_wind.wind_tint.r - cw_wind.wind_tint.g), 0.16, "Crosswind tint stays warm neutral")
+	tw_wind.free()
+	up_wind.free()
+	hw_wind.free()
+	dd_l_wind.free()
+	dd_r_wind.free()
+	cw_l_wind.free()
+	cw_wind.free()
+

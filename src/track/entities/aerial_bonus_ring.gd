@@ -37,7 +37,11 @@ func _ready() -> void:
 		outer_torus.outer_radius = 1.18
 		outer_torus.rings = 32
 		outer_torus.ring_segments = 16
-		outer_torus.material = MaterialLibrary.make_silicone_soft_material(Color(0.52, 0.90, 0.76) if source_kind == Source.TRAIL else Color(0.98, 0.68, 0.14))
+		outer_torus.material = MaterialLibrary.make_silicone_soft_material(
+			MaterialLibrary.COLOR_POS_TRAIL_RING
+			if source_kind == Source.TRAIL
+			else MaterialLibrary.COLOR_POS_RING
+		)
 		RenderHelper.attach_mesh(outer_ring, outer_torus)
 		outer_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 		_visual_root.add_child(outer_ring)
@@ -48,7 +52,7 @@ func _ready() -> void:
 		inner_torus.outer_radius = 0.91
 		inner_torus.rings = 32
 		inner_torus.ring_segments = 14
-		inner_torus.material = MaterialLibrary.make_frosted_acrylic_material(Color(0.52, 0.90, 0.76, 0.88))
+		inner_torus.material = MaterialLibrary.make_frosted_acrylic_material(Color(0.52, 0.94, 0.72, 0.88))
 		RenderHelper.attach_mesh(inner_ring, inner_torus)
 		inner_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 		_visual_root.add_child(inner_ring)

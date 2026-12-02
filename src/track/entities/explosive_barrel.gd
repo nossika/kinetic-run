@@ -68,7 +68,8 @@ func _ready() -> void:
 			rim_inst.position = Vector3(0.0, sy * 0.52, 0.0)
 			add_child(rim_inst)
 
-	MaterialLibrary.attach_weight_labels(self, weight_label, Vector3(1.06, 1.25, 1.06), Color(0.50, 0.30, 0.22))
+	var label_ink := Color(0.90, 0.86, 0.80) if is_detonated else Color(0.12, 0.34, 0.20)
+	MaterialLibrary.attach_weight_labels(self, weight_label, Vector3(1.06, 1.25, 1.06), label_ink)
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 

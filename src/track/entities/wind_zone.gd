@@ -7,7 +7,7 @@ var zone_size: Vector3 = Vector3(6.0, 3.6, 12.0)
 var wind_preset: String = "cross_right"
 var wind_dir_local: Vector3 = Vector3.RIGHT
 var wind_force_newtons: float = 26.0
-var wind_tint: Color = Color(0.62, 0.84, 0.96, 0.38)
+var wind_tint: Color = MaterialLibrary.COLOR_NEUTRAL_CROSSWIND
 
 var _visual_phase: float = 0.0
 var _flow_root: Node3D = null
@@ -27,35 +27,35 @@ func configure_wind(p_size: Vector3, p_preset: String, p_force: float = -1.0) ->
 		"cross_left":
 			wind_dir_local = Vector3(-1.0, 0.0, 0.0)
 			default_force = 26.0
-			wind_tint = Color(0.64, 0.84, 0.96, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEUTRAL_CROSSWIND
 		"cross_right":
 			wind_dir_local = Vector3(1.0, 0.0, 0.0)
 			default_force = 26.0
-			wind_tint = Color(0.64, 0.84, 0.96, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEUTRAL_CROSSWIND
 		"tailwind":
 			wind_dir_local = Vector3(0.0, 0.0, -1.0)
 			default_force = 28.0
-			wind_tint = Color(0.56, 0.88, 0.76, 0.40)
+			wind_tint = MaterialLibrary.COLOR_POS_WIND
 		"headwind":
 			wind_dir_local = Vector3(0.0, 0.0, 1.0)
 			default_force = 21.0
-			wind_tint = Color(0.96, 0.68, 0.52, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEG_WIND
 		"updraft":
 			wind_dir_local = Vector3(0.0, 0.94, -0.34).normalized()
 			default_force = 44.0
-			wind_tint = Color(0.58, 0.90, 0.78, 0.42)
+			wind_tint = MaterialLibrary.COLOR_POS_WIND
 		"high_downdraft_left":
 			wind_dir_local = Vector3(-0.45, -0.89, 0.0).normalized()
 			default_force = 22.0
-			wind_tint = Color(0.96, 0.68, 0.52, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEG_WIND
 		"high_downdraft_right":
 			wind_dir_local = Vector3(0.45, -0.89, 0.0).normalized()
 			default_force = 22.0
-			wind_tint = Color(0.96, 0.68, 0.52, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEG_WIND
 		_:
 			wind_dir_local = Vector3(1.0, 0.0, 0.0)
 			default_force = 26.0
-			wind_tint = Color(0.64, 0.84, 0.96, 0.38)
+			wind_tint = MaterialLibrary.COLOR_NEUTRAL_CROSSWIND
 
 	wind_force_newtons = p_force if p_force > 0.0 else default_force
 

@@ -7,6 +7,7 @@ const TEX_CRATE_PAINTED_BLUE: String = "res://assets/textures/crate_painted_blue
 const TEX_METAL_CAST_IRON: String = "res://assets/textures/metal_cast_iron.png"
 const TEX_ANCHOR_HAZARD_STRIPE: String = "res://assets/textures/anchor_hazard_stripe.png"
 const TEX_BARREL_RETRO_HAZARD: String = "res://assets/textures/barrel_retro_hazard.png"
+const TEX_BARREL_TAILWIND_GREEN: String = "res://assets/textures/barrel_tailwind_green.png"
 const TEX_JELLY_BUBBLE_SOFT: String = "res://assets/textures/jelly_bubble_soft.png"
 const TEX_STORYBOOK_SKY_CLOUDS: String = "res://assets/textures/storybook_sky_clouds.png"
 const TEX_BALL_LIVERY_BEACH: String = "res://assets/textures/ball_livery_beach.png"
@@ -16,6 +17,28 @@ const TEX_BALL_LIVERY_POLKA: String = "res://assets/textures/ball_livery_polka.p
 const BUNDLED_FONT_PATH: String = "res://assets/fonts/noto_sans_sc_ui.ttf"
 
 const DEFAULT_OUTLINE_COLOR: Color = Color(0.18, 0.10, 0.06, 1.0)
+
+const COLOR_POS_BOOST_PAD := Color(0.14, 0.80, 0.44)
+const COLOR_POS_RING := Color(0.18, 0.84, 0.48)
+const COLOR_POS_TRAIL_RING := Color(0.46, 0.92, 0.74)
+const COLOR_POS_SPRING := Color(0.20, 0.82, 0.50)
+const COLOR_POS_BARREL := Color(0.18, 0.78, 0.46)
+const COLOR_POS_WIND := Color(0.42, 0.88, 0.66, 0.42)
+
+const COLOR_NEG_SLIME_ZONE := Color(0.84, 0.20, 0.26, 0.74)
+const COLOR_NEG_BOUNCER_OUTER := Color(0.88, 0.24, 0.26)
+const COLOR_NEG_BOUNCER_CORE := Color(0.98, 0.42, 0.40)
+const COLOR_NEG_CRATE_LIGHT := Color(0.94, 0.44, 0.38)
+const COLOR_NEG_CRATE_HEAVY := Color(0.70, 0.18, 0.16)
+const COLOR_NEG_PIN_BODY := Color(0.96, 0.56, 0.50)
+const COLOR_NEG_PIN_STRIPE := Color(0.80, 0.14, 0.14)
+const COLOR_NEG_BALLOON := Color(0.92, 0.30, 0.28)
+const COLOR_NEG_MAG_IRON := Color(0.56, 0.20, 0.20)
+const COLOR_NEG_BRUTE_IRON := Color(0.48, 0.16, 0.16)
+const COLOR_NEG_WIND := Color(0.92, 0.32, 0.28, 0.40)
+
+const COLOR_NEUTRAL_BUMPER := Color(0.94, 0.78, 0.42)
+const COLOR_NEUTRAL_CROSSWIND := Color(0.94, 0.90, 0.78, 0.36)
 
 static var _texture_cache: Dictionary = {}
 static var _outline_cache: Dictionary = {}
@@ -158,16 +181,15 @@ static func make_frosted_acrylic_material(tint: Color) -> StandardMaterial3D:
 static func make_wood_crate_material(is_heavy: bool) -> StandardMaterial3D:
 	var mat := _new_base_material()
 	mat.uv1_scale = Vector3(3.0, 2.0, 1.0)
+	mat.albedo_texture = _load_cached_texture(TEX_CRATE_BALSA_WOOD)
 	if is_heavy:
-		mat.albedo_texture = _load_cached_texture(TEX_CRATE_BALSA_WOOD)
-		mat.albedo_color = Color(0.68, 0.18, 0.16)
+		mat.albedo_color = COLOR_NEG_CRATE_HEAVY
 		mat.metallic = 0.04
 		mat.metallic_specular = 0.16
 		mat.roughness = 0.64
 		mat.next_pass = make_toon_outline_material(0.040)
 	else:
-		mat.albedo_texture = _load_cached_texture(TEX_CRATE_PAINTED_BLUE)
-		mat.albedo_color = Color(0.82, 0.88, 0.98)
+		mat.albedo_color = COLOR_NEG_CRATE_LIGHT
 		mat.metallic = 0.0
 		mat.metallic_specular = 0.18
 		mat.roughness = 0.60
@@ -181,9 +203,9 @@ static func make_cast_iron_material(tint: Color = Color(0.24, 0.33, 0.52)) -> St
 	mat.albedo_texture = tex
 	if tex != null:
 		mat.albedo_color = Color(
-			clampf(tint.r * 1.9, 0.38, 1.15),
-			clampf(tint.g * 1.9, 0.42, 1.15),
-			clampf(tint.b * 1.9, 0.52, 1.25),
+			clampf(tint.r * 1.85, 0.18, 1.15),
+			clampf(tint.g * 1.85, 0.18, 1.15),
+			clampf(tint.b * 1.85, 0.18, 1.25),
 			tint.a
 		)
 	else:
@@ -229,9 +251,9 @@ static func make_starter_ball_material(
 
 static func make_retro_barrel_material() -> StandardMaterial3D:
 	var mat := _new_base_material()
-	var tex := _load_cached_texture(TEX_BARREL_RETRO_HAZARD)
+	var tex := _load_cached_texture(TEX_BARREL_TAILWIND_GREEN)
 	mat.albedo_texture = tex
-	mat.albedo_color = Color(1.0, 0.96, 0.92) if tex != null else Color(0.92, 0.28, 0.22)
+	mat.albedo_color = Color(0.96, 1.0, 0.97) if tex != null else COLOR_POS_BARREL
 	mat.uv1_scale = Vector3(1.0, 2.0, 1.0)
 	mat.metallic = 0.08
 	mat.roughness = 0.48
@@ -284,7 +306,9 @@ static func make_jelly_outer_material(color: Color) -> StandardMaterial3D:
 	mat.roughness = 0.14
 	mat.metallic_specular = 0.72
 	mat.uv1_scale = Vector3(1.2, 1.2, 1.2)
-	mat.next_pass = make_toon_outline_material(0.032, Color(0.10, 0.30, 0.16, 1.0))
+	var dark := color.darkened(0.62)
+	dark.a = 1.0
+	mat.next_pass = make_toon_outline_material(0.032, dark)
 	return mat
 
 

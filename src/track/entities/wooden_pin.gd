@@ -43,8 +43,8 @@ func _ready() -> void:
 func _build_pin_visuals() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var wood_mat := MaterialLibrary.make_ceramic_pin_material(Color(0.99, 0.98, 0.95))
-	var stripe_mat := MaterialLibrary.make_pin_stripe_material(Color(0.90, 0.18, 0.18))
+	var wood_mat := MaterialLibrary.make_ceramic_pin_material(MaterialLibrary.COLOR_NEG_PIN_BODY)
+	var stripe_mat := MaterialLibrary.make_pin_stripe_material(MaterialLibrary.COLOR_NEG_PIN_STRIPE)
 
 	var belly_inst := MeshInstance3D.new()
 	var belly_mesh := ClayMeshBuilder.make_chamfered_cylinder(0.25, 0.28, 0.88, 0.09, 24)

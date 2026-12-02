@@ -78,7 +78,7 @@ func _build_crate_visuals(box_size: Vector3, is_heavy: bool) -> void:
 func _build_heavy_trim_bands(box_size: Vector3) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var trim_mat := MaterialLibrary.make_silicone_soft_material(Color(0.46, 0.34, 0.25))
+	var trim_mat := MaterialLibrary.make_silicone_soft_material(Color(0.44, 0.14, 0.13))
 	var band_mesh := ClayMeshBuilder.make_rounded_box(
 		Vector3(box_size.x + 0.02, 0.09, box_size.z + 0.02),
 		0.04,

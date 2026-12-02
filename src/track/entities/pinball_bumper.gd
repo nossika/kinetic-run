@@ -32,7 +32,7 @@ func _ready() -> void:
 
 	var post_inst := MeshInstance3D.new()
 	var post_mesh := ClayMeshBuilder.make_chamfered_cylinder(0.46, 0.50, 1.20, 0.16, 24)
-	var post_mat := MaterialLibrary.make_silicone_soft_material(Color(0.98, 0.94, 0.87))
+	var post_mat := MaterialLibrary.make_silicone_soft_material(Color(0.98, 0.95, 0.88))
 	ClayMeshBuilder.assign_mesh(post_inst, post_mesh, post_mat)
 	add_child(post_inst)
 
@@ -43,7 +43,7 @@ func _ready() -> void:
 	ring_mesh.outer_radius = 0.80
 	ring_mesh.rings = 28
 	ring_mesh.ring_segments = 16
-	ring_mesh.material = MaterialLibrary.make_silicone_soft_material(Color(0.95, 0.54, 0.58))
+	ring_mesh.material = MaterialLibrary.make_silicone_soft_material(MaterialLibrary.COLOR_NEUTRAL_BUMPER)
 	RenderHelper.attach_mesh(_cushion_ring, ring_mesh)
 	_cushion_ring.position = Vector3(0.0, 0.10, 0.0)
 	add_child(_cushion_ring)

@@ -16,7 +16,7 @@ func _ready() -> void:
 
 	var pad_mesh := MeshInstance3D.new()
 	var pebble := ClayMeshBuilder.make_pebble_pad(Vector2(maxf(1.2, pad_width - 0.1), 3.5), 0.10, 24)
-	var pad_mat := MaterialLibrary.make_silicone_soft_material(Color(0.14, 0.78, 0.42), false)
+	var pad_mat := MaterialLibrary.make_silicone_soft_material(MaterialLibrary.COLOR_POS_BOOST_PAD, false)
 	ClayMeshBuilder.assign_mesh(pad_mesh, pebble, pad_mat)
 	add_child(pad_mesh)
 
