@@ -402,6 +402,8 @@ func _enter_drafting() -> void:
 	_record_level_result(true)
 	_set_world_simulation_active(false)
 	game_state = "DRAFTING"
+	if hud_overlay != null:
+		hud_overlay.visible = false
 	thrust_controller.reset()
 	_thrust_left_active = false
 	_thrust_right_active = false
@@ -448,6 +450,8 @@ func _enter_game_over() -> void:
 	_record_level_result(false)
 	_set_world_simulation_active(false)
 	game_state = "GAME_OVER"
+	if hud_overlay != null:
+		hud_overlay.visible = false
 	thrust_controller.reset()
 	_thrust_left_active = false
 	_thrust_right_active = false
@@ -547,20 +551,3 @@ func _refresh_hud() -> void:
 		"thrust_left": racing and (_thrust_left_active or thrust_controller.current_axis < -0.05),
 		"thrust_right": racing and (_thrust_right_active or thrust_controller.current_axis > 0.05)}, true)
 	hud_overlay.update_from_state(run_state, synergy_bus.build, report, progress, thrust_controller.current_axis)
-
-
-func _format_build_summary() -> String:
-	var ball_prefix := "初始彩绘球"
-	if selected_starter_ball != null:
-		ball_prefix = "%s（%s）" % [selected_starter_ball.display_name, selected_starter_ball.shape_label]
-	var active := synergy_bus.get_active_upgrades()
-	if active.is_empty():
-		return "当前构筑：%s  ·  冲过终点三选一强化" % ball_prefix
-	var parts: Array[String] = [ball_prefix]
-	for def in active:
-		var cnt := synergy_bus.get_upgrade_count(def.id)
-		if cnt > 1:
-			parts.append("%s x%d" % [def.title, cnt])
-		else:
-			parts.append(def.title)
-	return "当前构筑：" + " · ".join(parts)

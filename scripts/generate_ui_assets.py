@@ -180,7 +180,7 @@ def postprocess(raw_path: Path, out_path: Path, target_px: int, transparent: boo
             pad = int(side * 0.08)
             canvas_side = side + pad * 2
             square = Image.new("RGBA", (canvas_side, canvas_side), (0, 0, 0, 0))
-            square.paste(rgba, ((canvas_side - w) // 2, (canvas_side - h) // 2), rgba)
+            square.paste(rgba, ((canvas_side - w) // 2, (canvas_side - h) // 2))
             resized = square.resize((target_px, target_px), Image.Resampling.LANCZOS)
             resized.save(out_path, format="PNG", optimize=True)
         else:

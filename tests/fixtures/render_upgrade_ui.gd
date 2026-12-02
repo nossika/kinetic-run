@@ -21,6 +21,7 @@ func _capture() -> void:
 	world.player_ball.set_paused(true)
 	world._set_world_simulation_active(false)
 	world.synergy_bus.loss_cell.energy_j = 37.5
+	world.hud_overlay.visible = true
 	world._refresh_hud()
 	await _save("hud-full-build")
 
@@ -33,6 +34,7 @@ func _capture() -> void:
 	world.thrust_controller.reset()
 	world.player_ball.clear_thrust_indicators()
 	world._refresh_hud()
+	world.hud_overlay.visible = false
 
 	var previews: Array[Dictionary] = []
 	for id in ["light_shell", "landing_wave", "loss_cell"]:
@@ -51,6 +53,7 @@ func _capture() -> void:
 	await _save("draft-one")
 
 	world.draft_panel.visible = false
+	world.hud_overlay.visible = false
 	world._enter_game_over()
 	await _save("summary")
 

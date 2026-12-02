@@ -443,7 +443,7 @@ func update_from_state(run: RunState, build: BuildState, report: Dictionary, pro
 	var respawning := bool(report.get("respawning", false))
 	var left_on := false if respawning else bool(report.get("thrust_left", thrust_axis < -0.05))
 	var right_on := false if respawning else bool(report.get("thrust_right", thrust_axis > 0.05))
-	update_thrust_indicators(0.0 if respawning else thrust_axis, left_on, right_on)
+	update_thrust_indicators(0.0, left_on, right_on)
 
 	_time_bar.value = clampf(1.0 - run.time_remaining / BalanceConfig.ROUND_SECONDS, 0.0, 1.0) * 100.0
 	_track_ratio = clampf(progress_m / maxf(1.0, length), 0.0, 1.0)

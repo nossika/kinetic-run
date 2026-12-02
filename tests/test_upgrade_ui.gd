@@ -11,7 +11,15 @@ func run() -> void:
 			assert_true(FileAccess.file_exists(p), "Generated UI PNG exists on disk: " + p)
 			var img := Image.load_from_file(ProjectSettings.globalize_path(p))
 			assert_true(img != null and img.detect_alpha() != Image.ALPHA_NONE, "Generated UI PNG has transparent alpha: " + p)
-	assert_true(FileAccess.file_exists("res://assets/textures/barrel_tailwind_green.png"), "Generated green tailwind barrel texture exists")
+			var expected_size := Vector2i(256, 256) if key == "palm_push_right" else Vector2i(128, 128)
+			if img != null:
+				assert_eq(img.get_size(), expected_size, "Generated UI PNG matches expected pixel size: " + key)
+	var barrel_tex_path := "res://assets/textures/barrel_tailwind_green.png"
+	assert_true(FileAccess.file_exists(barrel_tex_path), "Generated green tailwind barrel texture exists")
+	var barrel_img := Image.load_from_file(ProjectSettings.globalize_path(barrel_tex_path))
+	assert_true(barrel_img != null, "Generated green tailwind barrel texture loads cleanly")
+	if barrel_img != null:
+		assert_eq(barrel_img.get_size(), Vector2i(512, 512), "Generated green tailwind barrel texture is 512x512")
 	var build := BuildState.new()
 	var catalog := UpgradeCatalog.new()
 	var preview := UpgradeEffects.preview(catalog.get_upgrade("light_shell"), build, {"smash": true})
@@ -122,6 +130,9 @@ func run() -> void:
 		var mixed_previews: Array[Dictionary] = [locked_lens, preview]
 		panel.show_choices(5, mixed_previews, 225.0, {"elapsed_s": 8.2, "finish_speed_mps": 14.6})
 		await scene_tree.process_frame
+		assert_approx(panel._card_panels[0].modulate.a, 0.58, 0.01, "Ineligible card visually dims modulate alpha")
+		assert_approx(panel._card_panels[1].modulate.a, 1.0, 0.01, "Eligible card retains full modulate alpha")
+		assert_true(_visible_text(panel._card_panels[0]).contains(str(locked_lens.get("reason", ""))), "Ineligible card badge displays lock reason")
 		chosen_idx[0] = -1
 		panel._card_panels[0].gui_input.emit(click)
 		assert_eq(chosen_idx[0], -1, "Left-clicking ineligible card does not emit upgrade_chosen")
@@ -196,6 +207,8 @@ func run() -> void:
 		assert_lt(left_palm.position.x + left_palm.size.x, 640.0, "LeftPalm sits to the left of ball center")
 		hud.call("update_from_state", run, build, {"length_m": 500.0, "thrust_left": true, "thrust_right": true}, 250.0, 0.0)
 		assert_true(left_palm.visible and right_palm.visible, "Simultaneous left and right thrust displays both palms")
+		hud.call("update_from_state", run, build, {"length_m": 500.0, "thrust_left": false, "thrust_right": false}, 250.0, 1.0)
+		assert_false(left_palm.visible or right_palm.visible, "Explicit false thrust_left/thrust_right report flags override non-zero thrust_axis")
 		run.time_remaining = 0.0
 		hud.call("update_from_state", run, build, {"length_m": 500.0}, 500.0, 1.0)
 		assert_approx(time_bar.value, 100.0, 0.1, "Expired time fills the time bar")

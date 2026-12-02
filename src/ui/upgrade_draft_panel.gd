@@ -152,6 +152,7 @@ func _rebuild_cards() -> void:
 		var eligible := bool(preview.get("eligible", true))
 		var card := PanelContainer.new()
 		card.custom_minimum_size = Vector2(336, 268)
+		card.modulate = Color(1.0, 1.0, 1.0, 1.0) if eligible else Color(0.78, 0.75, 0.72, 0.58)
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if eligible else Control.CURSOR_ARROW
 		card.mouse_entered.connect(_on_card_hovered.bind(idx))
@@ -199,6 +200,8 @@ func _rebuild_cards() -> void:
 		center_box.add_child(value_label)
 
 		var badge_str := str(preview.get("badge_text", ""))
+		if not eligible and badge_str.is_empty():
+			badge_str = str(preview.get("reason", ""))
 		var badge_pill := PanelContainer.new()
 		badge_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

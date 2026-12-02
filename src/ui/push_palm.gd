@@ -44,15 +44,16 @@ func _process(delta: float) -> void:
 
 
 func _sync_pose() -> void:
-	if _icon_rect == null:
-		return
-	_icon_rect.flip_h = not push_rightward
 	var wave := 0.5 + 0.5 * sin(_phase * TAU) if pressing else 0.0
-	var dir := 1.0 if push_rightward else -1.0
-	_icon_rect.position = Vector2(dir * wave * 11.0, 0.0)
-	_icon_rect.pivot_offset = size * 0.5
-	_icon_rect.scale = Vector2(1.0 - wave * 0.08, 1.0 + wave * 0.06)
 	modulate = Color(1.0, 1.0, 1.0, (0.48 + wave * 0.18) if pressing else 0.0)
+	if _icon_rect != null:
+		_icon_rect.flip_h = not push_rightward
+		var dir := 1.0 if push_rightward else -1.0
+		_icon_rect.position = Vector2(dir * wave * 11.0, 0.0)
+		_icon_rect.pivot_offset = size * 0.5
+		_icon_rect.scale = Vector2(1.0 - wave * 0.08, 1.0 + wave * 0.06)
+	if _icon_rect == null or _icon_rect.texture == null:
+		queue_redraw()
 
 
 func _draw() -> void:

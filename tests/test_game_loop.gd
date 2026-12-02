@@ -135,12 +135,14 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 	world.on_finish_line_crossed()
 	world.simulate_race_step(0.0)
 	assert_eq(world.game_state, "DRAFTING", "Crossing finish enters DRAFTING state")
+	assert_false(world.hud_overlay.visible, "HudOverlay hides during DRAFTING")
 	assert_eq(world.current_draft_choices.size(), 3, "Draft screen offers 3 upgrade choices")
 
 	# Pick choice 0 -> advances to Level 2 with longer track and reset 30s timer
 	var picked_id: String = world.current_draft_choices[0].id
 	world.select_draft_upgrade(0)
 	assert_eq(world.game_state, "RACING", "Selecting upgrade resumes RACING on next level")
+	assert_true(world.hud_overlay.visible, "HudOverlay becomes visible again when advancing to next level")
 	assert_eq(world.run_state.current_level, 2, "Advances to Level 2")
 	assert_approx(world.run_state.time_remaining, 30.0, 0.05, "Level 2 resets timer to 30.0s")
 	assert_true(world.run_state.owned_upgrade_ids.has(picked_id), "Selected upgrade recorded in RunState")
@@ -149,10 +151,12 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 	# Simulate timeout -> enters GAME_OVER
 	world.simulate_race_step(35.0)
 	assert_eq(world.game_state, "GAME_OVER", "Expiring timer enters GAME_OVER state")
+	assert_false(world.hud_overlay.visible, "HudOverlay hides during GAME_OVER")
 
 	# Restart run -> resets back to Level 1 with clean upgrades
 	world.restart_run(777)
 	assert_eq(world.game_state, "RACING", "Restart returns to RACING")
+	assert_true(world.hud_overlay.visible, "HudOverlay becomes visible again after restart_run")
 	assert_eq(world.run_state.current_level, 1, "Restart resets level to 1")
 	assert_eq(world.run_state.owned_upgrade_ids.size(), 0, "Restart clears owned upgrades")
 
