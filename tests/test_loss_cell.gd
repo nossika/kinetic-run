@@ -11,6 +11,9 @@ func run() -> void:
 	var cell: LossCell = script.new()
 	cell.set_rank(1)
 	assert_approx(cell.capacity_j, 60.0, 0.001, "Rank one capacity is 60 joules")
+	cell.set_rank(4)
+	assert_approx(cell.capacity_j, 240.0, 0.001, "Capacity adds 60J per rank")
+	cell.set_rank(1)
 	var a := _contact("a", 1)
 	var b := _contact("b", 1)
 	var contacts: Array[PhysicsEventContext] = [a, b]
@@ -47,7 +50,7 @@ func run() -> void:
 	cell.reset_level()
 	assert_approx(cell.charge_contacts([a], 1.5), 16.2, 0.001, "New level resets finite target pool")
 	cell.set_rank(4)
-	assert_approx(cell.capacity_j, 120.0, 0.001, "Rank scales capacity by square root")
+	assert_approx(cell.capacity_j, 240.0, 0.001, "Rank scales capacity linearly at 60J per rank")
 
 func _contact(id: String, tick: int) -> PhysicsEventContext:
 	var ctx := PhysicsEventContext.new()

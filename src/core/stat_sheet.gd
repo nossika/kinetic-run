@@ -4,7 +4,7 @@ extends RefCounted
 const BASE_RADIUS: float = 0.55
 
 const STAT_DEFS: Dictionary = {
-	"mass": {"base": 1.5, "min": 0.6, "max": 8.0},
+	"mass": {"base": 1.5, "min": 0.40, "max": 8.0},
 	"radius": {"base": 0.55, "min": 0.40, "max": 0.95},
 	"bounce": {"base": 0.25, "min": 0.0, "max": 0.95},
 	"linear_damp": {"base": 0.35, "min": 0.08, "max": 0.60},
@@ -14,7 +14,7 @@ const STAT_DEFS: Dictionary = {
 	"air_gravity_scale": {"base": 1.0, "min": 0.5, "max": 2.4},
 	"external_boost_mult": {"base": 1.0, "min": 1.0, "max": 1e9},
 	"shockwave_radius_mult": {"base": 1.0, "min": 1.0, "max": 1e9},
-	"air_control": {"base": 0.65, "min": 0.65, "max": 1.0},
+	"air_control": {"base": 0.65, "min": 0.65, "max": 1.60},
 }
 
 var _base_overrides: Dictionary = {}

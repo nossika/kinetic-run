@@ -393,8 +393,8 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	scene_tree.root.add_child(root)
 	var ball = _create_ball_in(root)
 	var catalog = catalog_script.new()
-	for _rank in range(25):
-		ball.synergy_bus.apply_upgrade(catalog.get_upgrade("external_sail")) # external_boost_mult * 1.75
+	for _rank in range(4):
+		ball.synergy_bus.apply_upgrade(catalog.get_upgrade("external_sail"))
 	ball.sync_from_stats()
 
 	# BoostPad
@@ -413,7 +413,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	ball.step_ball(0.016, 0.0)
 	pad.interact_with_ball(ball)
 	ball.resolve_effects()
-	assert_approx(ball.linear_velocity.z, -15.0, 0.01, "4m/s pad with rank25 sail applies 7m/s")
+	assert_approx(ball.linear_velocity.z, -15.2, 0.01, "4m/s pad with rank-4 sail applies 7.2m/s")
 
 	# PinballBumper (anchored fixed StaticBody3D, zero Area3D, group "pinball_bumper", bounce >= 0.90)
 	var bumper = factory_script.create_pinball_bumper(Vector3(1.0, 0.6, -20.0))
@@ -443,7 +443,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 		bumper.trigger_bumper_bounce(ball, Vector3(-1.0, 0.0, 0.0))
 		ball.resolve_effects()
 		assert_approx(ball.linear_velocity.x, 2.0, 0.01, "Script never fabricates normal rebound velocity")
-		assert_approx(ball.linear_velocity.z, -13.5, 0.01, "2m/s bumper base boost with rank25 sail")
+		assert_approx(ball.linear_velocity.z, -13.6, 0.01, "2m/s bumper base boost with rank-4 sail")
 		var post_first_vz: float = ball.linear_velocity.z
 		bumper.trigger_bumper_bounce(ball, Vector3(-1.0, 0.0, 0.0))
 		assert_approx(ball.linear_velocity.z, post_first_vz, 0.01, "trigger_bumper_bounce respects 0.16s cooldown")
@@ -498,7 +498,7 @@ func _test_boost_pad_anchored_bumper_and_barrel_rigidbody_chain() -> void:
 	assert_gt(near_brute.linear_velocity.length(), 0.5, "Barrel shockwave physically blasts nearby ShieldBrute")
 	assert_eq(near_crate.collision_layer, 1, "Shockwaved CrateObstacle remains on collision_layer == 1")
 	assert_eq(near_brute.collision_layer, 1, "Shockwaved ShieldBrute remains on collision_layer == 1")
-	assert_approx(post_blast_ball_vz, -10.0 - 3.0 * 1.75 * (1.0 - sqrt(0.8 * 0.8 + 0.05 * 0.05) / (ExplosiveBarrel.BLAST_RADIUS * 1.25)), 0.02, "Barrel applies new 3m/s base with distance falloff and sail")
+	assert_approx(post_blast_ball_vz, -10.0 - 3.0 * 1.80 * (1.0 - sqrt(0.8 * 0.8 + 0.05 * 0.05) / (ExplosiveBarrel.BLAST_RADIUS * 1.25)), 0.02, "Barrel applies new 3m/s base with distance falloff and sail")
 
 	# Secondary barrel: ignores self, static floor, and slow RigidBody3D (<= 2.6 m/s); detonates on > 2.6 m/s or ball contact
 	var barrel_impact = factory_script.create_explosive_barrel(Vector3(3.0, 0.65, -35.0))

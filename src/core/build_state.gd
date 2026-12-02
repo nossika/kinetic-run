@@ -50,8 +50,8 @@ func rebuild_stats() -> void:
 	for entry in history:
 		for key in entry.actual_stat_deltas:
 			stats.add_flat(key, entry.actual_stat_deltas[key])
-	stats.set_base_override("external_boost_mult", 1.0 + 0.15 * sqrt(float(get_level("external_sail"))))
-	stats.set_base_override("shockwave_radius_mult", 1.0 + 0.20 * sqrt(float(get_level("wave_lens"))))
+	stats.set_base_override("external_boost_mult", 1.0 + 0.20 * float(get_level("external_sail")))
+	stats.set_base_override("shockwave_radius_mult", 1.0 + 0.25 * float(get_level("wave_lens")))
 
 func copy_state() -> BuildState:
 	var clone := BuildState.new()

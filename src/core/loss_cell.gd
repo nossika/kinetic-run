@@ -9,7 +9,7 @@ var _attempted: Dictionary = {}
 var _charged_ticks: Dictionary = {}
 
 func set_rank(rank: int) -> void:
-	capacity_j = 60.0 * sqrt(float(maxi(0, rank)))
+	capacity_j = 60.0 * float(maxi(0, rank))
 	energy_j = minf(energy_j, capacity_j)
 
 func reset_level() -> void:

@@ -18,7 +18,7 @@ func run() -> void:
 	assert_approx(receipt.actual_stat_deltas.mass, 0.1, 0.001, "Stores clipped increment")
 	build.apply_upgrade(catalog.get_upgrade("light_shell"))
 	build.rebuild_stats()
-	assert_approx(build.stats.get_stat("mass"), 7.8, 0.001, "No hidden overflow debt")
+	assert_approx(build.stats.get_stat("mass"), 7.82, 0.001, "No hidden overflow debt")
 	var effects = load("res://src/upgrades/upgrade_effects.gd")
 	assert_false(effects.preview(catalog.get_upgrade("wave_lens"), build, {}).eligible, "Lens requires wave capability")
 	build.apply_upgrade(catalog.get_upgrade("landing_wave"))

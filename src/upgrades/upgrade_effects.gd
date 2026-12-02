@@ -23,7 +23,7 @@ static func is_eligible(def: UpgradeDefinition, build: BuildState) -> bool:
 			return false
 	if not def.stat_key.is_empty():
 		return absf(clipped_increment(def, build.stats)) > 0.000001
-	return sqrt(float(rank + 1)) > sqrt(float(rank))
+	return true
 
 static func works_now(def: UpgradeDefinition, opportunities: Dictionary) -> bool:
 	if def.id in ["heavy_fall", "air_steering"]:
@@ -89,7 +89,7 @@ static func evaluate_event(def: UpgradeDefinition, rank: int, ctx: PhysicsEventC
 	var result: Array[Dictionary] = []
 	if rank <= 0 or def.event_name != ctx.event_name:
 		return result
-	var s := sqrt(float(rank))
+	var s := float(rank)
 	var impulse := 0.0
 	var radius := 0.0
 	match def.id:
@@ -124,7 +124,7 @@ static func comparison_lines(def: UpgradeDefinition, before: BuildState, after: 
 			lines.append("示例 · 前向提速 %.2f → %.2f m/s" % [old.get("delta_v", 0.0), new.get("delta_v", 0.0)])
 		lines.append({"land": "条件：落速8m/s，有效落地", "rebound": "条件：法线接近速度4m/s，有效反弹", "smash": "条件：冲撞速度10m/s，首次有效破障"}[def.event_name])
 	elif def.id == "loss_cell":
-		lines.append("容量 %.1f → %.1f J；碰撞损耗回收60%%" % [60.0 * sqrt(float(a)), 60.0 * sqrt(float(b))])
+		lines.append("容量 %.1f → %.1f J；碰撞损耗回收60%%" % [60.0 * float(a), 60.0 * float(b)])
 		lines.append("仅合格目标首次接触尝试；坠落清空")
 	elif def.id == "external_sail":
 		lines.append("示例 · 2m/s星环推进：%.2f → %.2f m/s" % [2.0 * before.stats.get_stat("external_boost_mult"), 2.0 * after.stats.get_stat("external_boost_mult")])

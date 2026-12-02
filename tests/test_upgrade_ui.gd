@@ -7,7 +7,7 @@ func run() -> void:
 	assert_true(preview.has("comparison_lines"), "Preview exposes comparable conditional examples")
 	if preview.has("comparison_lines"):
 		var text := str(preview.comparison_lines)
-		assert_true(text.contains("4.00") and text.contains("4.62"), "Fixed 6Ns shows 4.00 to 4.62m/s when mass drops 1.5 to 1.3")
+		assert_true(text.contains("4.00") and text.contains("4.55"), "Fixed 6Ns shows 4.00 to 4.55m/s when mass drops 1.5 to 1.32")
 	var panel := UpgradeDraftPanel.new()
 	scene_tree.root.add_child(panel)
 	assert_true(panel.has_signal("continue_requested"), "Short draft has a continue action")
@@ -16,7 +16,7 @@ func run() -> void:
 		var previews: Array[Dictionary] = [preview]
 		panel.call("show_choices", 5, previews, 225.0, {"remaining_s": 6.0, "falls": 1})
 		var text := _text(panel)
-		assert_true(text.contains("1.50") and text.contains("1.30"), "Card displays actual before/after stats")
+		assert_true(text.contains("1.50") and text.contains("1.32"), "Card displays actual before/after stats")
 		assert_true(text.contains(preview.tradeoff), "Tradeoff visible without hovering")
 		assert_true(text.contains("225") and text.contains("30"), "Draft states actual next length and fixed time")
 		var key := InputEventKey.new()
