@@ -1,6 +1,17 @@
 extends TestBase
 
 func run() -> void:
+	var ui_assets_script: GDScript = load("res://src/ui/ui_assets.gd")
+	assert_true(ui_assets_script != null, "UiAssets loader script exists")
+	if ui_assets_script != null:
+		assert_true(ui_assets_script.get_icon("timer") == null, "UiAssets.get_icon returns null in headless mode")
+		for key in ["palm_push_right", "timer", "speed", "flag_finish", "track_start", "ball_marker", "next_track", "energy_cell", "stat_mass", "stat_boost", "stat_wave", "stat_ring"]:
+			assert_true(ui_assets_script.PATHS.has(key), "UiAssets registers key: " + key)
+			var p: String = str(ui_assets_script.PATHS.get(key, ""))
+			assert_true(FileAccess.file_exists(p), "Generated UI PNG exists on disk: " + p)
+			var img := Image.load_from_file(ProjectSettings.globalize_path(p))
+			assert_true(img != null and img.detect_alpha() != Image.ALPHA_NONE, "Generated UI PNG has transparent alpha: " + p)
+	assert_true(FileAccess.file_exists("res://assets/textures/barrel_tailwind_green.png"), "Generated green tailwind barrel texture exists")
 	var build := BuildState.new()
 	var catalog := UpgradeCatalog.new()
 	var preview := UpgradeEffects.preview(catalog.get_upgrade("light_shell"), build, {"smash": true})
