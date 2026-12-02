@@ -1,7 +1,7 @@
 extends TestBase
 
 func run() -> void:
-	for pair in [[1, 75.0], [5, 155.0], [10, 280.0], [50, 1280.0]]:
+	for pair in [[1, 75.0], [2, 150.0], [4, 300.0], [5, 375.0], [10, 750.0], [20, 1500.0]]:
 		assert_approx(RunState.target_length_for_level(pair[0]), pair[1], 0.001, "Endless length curve")
 	var telemetry := RunTelemetry.new()
 	for level in range(105):

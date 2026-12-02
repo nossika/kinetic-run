@@ -1,7 +1,7 @@
 class_name BalanceConfig
 extends RefCounted
 
-const RULE_VERSION := "endless-v2"
+const RULE_VERSION := "endless-v3"
 const ROUND_SECONDS := 30.0
 const START_Z := -1.5
 const MAX_SPEED := 85.0
@@ -17,5 +17,4 @@ const WINDOW_BEHIND := 80.0
 
 
 static func length_for_level(level: int) -> float:
-	var n := maxi(1, level)
-	return 75.0 + 20.0 * (n - 1) if n <= 5 else 155.0 + 25.0 * (n - 5)
+	return 75.0 * float(maxi(1, level))

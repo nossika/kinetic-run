@@ -5,7 +5,7 @@ func run() -> void:
 	assert_true(script != null, "Lazy level plan exists")
 	if script == null:
 		return
-	assert_eq(BalanceConfig.RULE_VERSION, "endless-v2", "Rule version bumped to endless-v2")
+	assert_eq(BalanceConfig.RULE_VERSION, "endless-v3", "Rule version bumped to endless-v3")
 	for seed_value in range(1, 101):
 		for level in range(1, 11):
 			var plan = script.create(level, seed_value)
