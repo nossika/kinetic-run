@@ -1,6 +1,59 @@
 class_name UpgradeEffects
 extends RefCounted
 
+static func icon_key_for(def: UpgradeDefinition) -> String:
+	if def.id in ["ballast", "light_shell", "heavy_fall"]:
+		return "stat_mass"
+	if def.id in ["landing_wave", "impact_wave", "wave_lens", "elastic_skin", "wide_shell"]:
+		return "stat_wave"
+	if def.id in ["ring_bloom", "ring_trail", "air_steering", "loss_cell"]:
+		return "stat_ring"
+	return "stat_boost"
+
+
+static func _clean_metric_and_value(def: UpgradeDefinition, before: BuildState, after: BuildState, eligible: bool) -> Dictionary:
+	var a := before.get_level(def.id)
+	var b := a + int(eligible)
+	if not def.stat_key.is_empty():
+		var k := def.stat_key
+		var v0 := before.stats.get_stat(k)
+		var v1 := after.stats.get_stat(k)
+		var unit: String = {"mass": " kg", "radius": " m"}.get(k, "")
+		var label: String = {"mass": "质量", "radius": "半径", "bounce": "弹性", "linear_damp": "阻尼", "air_gravity_scale": "空中重力", "air_control": "空中侧推"}.get(k, k)
+		var cap := "（上限）" if eligible and absf((v1 - v0)) + 0.0001 < absf(def.increment) else ""
+		return {"label": label, "value": "%.2f → %.2f%s%s" % [v0, v1, unit, cap]}
+	if not def.event_name.is_empty():
+		var old_ex := example_for(def, a, before.stats)
+		var new_ex := example_for(def, b, after.stats)
+		var label_map := {
+			"landing_drive": "落地提速",
+			"landing_wave": "落地冲量",
+			"rebound_drive": "反弹提速",
+			"impact_drive": "破障提速",
+			"impact_wave": "破障冲量",
+		}
+		if new_ex.get("kind", "") == "wave":
+			return {"label": label_map.get(def.id, def.title), "value": "%.1f → %.1f N·s" % [float(old_ex.get("impulse_ns", 0.0)), float(new_ex.get("impulse_ns", 0.0))]}
+		return {"label": label_map.get(def.id, def.title), "value": "%.2f → %.2f m/s" % [float(old_ex.get("delta_v", 0.0)), float(new_ex.get("delta_v", 0.0))]}
+	match def.id:
+		"loss_cell":
+			return {"label": "储能容量", "value": "%.0f → %.0f J" % [60.0 * float(a), 60.0 * float(b)]}
+		"external_sail":
+			return {"label": "场景借力", "value": "%.0f%% → %.0f%%" % [before.stats.get_stat("external_boost_mult") * 100.0, after.stats.get_stat("external_boost_mult") * 100.0]}
+		"wave_lens":
+			return {"label": "波范围", "value": "%.0f%% → %.0f%%" % [before.stats.get_stat("shockwave_radius_mult") * 100.0, after.stats.get_stat("shockwave_radius_mult") * 100.0]}
+		"ring_bloom":
+			return {"label": "额外星环", "value": "%d → %d" % [a, b]}
+		"air_ignition":
+			var dv0 := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(a))
+			var dv1 := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(b))
+			return {"label": "腾空提速", "value": "%.2f → %.2f m/s" % [dv0, dv1]}
+		"ring_trail":
+			var tr0 := 0.0 if a <= 0 else minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(a) * before.stats.get_stat("external_boost_mult"))
+			var tr1 := minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(b) * after.stats.get_stat("external_boost_mult"))
+			return {"label": "追击推进", "value": "%.2f → %.2f m/s" % [tr0, tr1]}
+	return {"label": def.title, "value": "Lv.%d → Lv.%d" % [a, b]}
+
 static func clipped_increment(def: UpgradeDefinition, stats: StatSheet) -> float:
 	var current := stats.get_stat(def.stat_key)
 	var bounds: Dictionary = StatSheet.STAT_DEFS[def.stat_key]
@@ -108,9 +161,13 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 		if item.id == def.id and not item.actual_stat_deltas.is_empty():
 			for key in item.actual_stat_deltas:
 				history_lines.append("%s 实际 %+0.2f" % [stat_label(key), float(item.actual_stat_deltas[key])])
+	var relative_text := ", ".join(relative_parts)
+	var badge_text := "NEW" if relative_text == "新增" else relative_text
+	var clean := _clean_metric_and_value(def, build, clone, eligible)
 	return {"id": def.id, "title": def.title, "level_before": before, "level_after": before + int(eligible),
 		"eligible": eligible, "reason": reason, "actual_stat_deltas": deltas, "primary_lines": lines,
-		"relative_text": ", ".join(relative_parts), "short_cost": short_cost,
+		"relative_text": relative_text, "badge_text": badge_text, "icon_key": icon_key_for(def),
+		"metric_label": str(clean.label), "value_change_text": str(clean.value), "short_cost": short_cost,
 		"tradeoff": def.tradeoff, "example": example, "capabilities": def.capabilities.duplicate(),
 		"works_now": works_now(def, opportunities), "comparison_lines": comparisons, "history_lines": history_lines}
 

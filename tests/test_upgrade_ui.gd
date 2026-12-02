@@ -18,6 +18,9 @@ func run() -> void:
 	assert_true(preview.has("comparison_lines"), "Preview exposes comparable conditional examples")
 	assert_true(preview.has("relative_text") and str(preview.relative_text).contains("%"), "Preview exposes relative change")
 	assert_true(preview.has("short_cost") and not str(preview.short_cost).is_empty() and str(preview.short_cost).length() <= 18, "Preview exposes short cost")
+	assert_eq(str(preview.get("icon_key", "")), "stat_mass", "light_shell uses stat_mass icon")
+	assert_eq(str(preview.get("metric_label", "")), "质量", "light_shell exposes concise metric label")
+	assert_eq(str(preview.get("value_change_text", "")), "1.50 → 1.32 kg", "light_shell exposes clean value change")
 	assert_true(str(preview.primary_lines).contains("%"), "Primary line includes relative change")
 	if preview.has("comparison_lines"):
 		var text := str(preview.comparison_lines)
@@ -27,6 +30,14 @@ func run() -> void:
 	assert_false(str(bloom_p0.comparison_lines).contains("%%"), "Rank-0 ring_bloom preview formats percentage cleanly")
 	assert_true(str(bloom_p0.comparison_lines).contains("0") and str(bloom_p0.comparison_lines).contains("1"), "Rank-0 ring_bloom preview shows 0 -> 1")
 	assert_eq(str(bloom_p0.relative_text), "新增", "Rank-0 ring_bloom shows 新增 relative change")
+	assert_eq(str(bloom_p0.get("badge_text", "")), "NEW", "Rank-0 ring_bloom uses NEW badge")
+	assert_eq(str(bloom_p0.get("icon_key", "")), "stat_ring", "ring_bloom uses stat_ring icon")
+	assert_eq(str(bloom_p0.get("metric_label", "")), "额外星环", "ring_bloom exposes concise metric label")
+	assert_eq(str(bloom_p0.get("value_change_text", "")), "0 → 1", "Rank-0 ring_bloom exposes 0 -> 1 value change")
+	var wave_p0 := UpgradeEffects.preview(catalog.get_upgrade("landing_wave"), rank_build, {"land": true})
+	assert_eq(str(wave_p0.get("icon_key", "")), "stat_wave", "landing_wave uses stat_wave icon")
+	assert_eq(str(wave_p0.get("metric_label", "")), "落地冲量", "landing_wave exposes concise metric label")
+	assert_eq(str(wave_p0.get("badge_text", "")), "NEW", "Rank-0 landing_wave uses NEW badge")
 	rank_build.apply_upgrade(catalog.get_upgrade("ring_bloom"))
 	var bloom_p1 := UpgradeEffects.preview(catalog.get_upgrade("ring_bloom"), rank_build, {"ring": true})
 	assert_true(str(bloom_p1.comparison_lines).contains("1") and str(bloom_p1.comparison_lines).contains("2"), "Rank-1 ring_bloom preview shows 1 -> 2")
@@ -39,6 +50,10 @@ func run() -> void:
 	var ign_p1 := UpgradeEffects.preview(catalog.get_upgrade("air_ignition"), rank_build, {"air": true})
 	assert_true(str(ign_p1.comparison_lines).contains("4.00") and str(ign_p1.comparison_lines).contains("8.00"), "Rank-1 air_ignition preview shows 4.00 -> 8.00 m/s")
 	assert_eq(str(ign_p1.relative_text), "+100%", "Rank-1 air_ignition shows +100% relative change")
+	assert_eq(str(ign_p1.get("icon_key", "")), "stat_boost", "air_ignition uses stat_boost icon")
+	assert_eq(str(ign_p1.get("metric_label", "")), "腾空提速", "air_ignition exposes concise metric label")
+	assert_eq(str(ign_p1.get("value_change_text", "")), "4.00 → 8.00 m/s", "Rank-1 air_ignition exposes 4.00 -> 8.00 m/s value change")
+	assert_eq(str(ign_p1.get("badge_text", "")), "+100%", "Rank-1 air_ignition uses +100% badge")
 	rank_build.apply_upgrade(catalog.get_upgrade("air_ignition"))
 	var ign_p2 := UpgradeEffects.preview(catalog.get_upgrade("air_ignition"), rank_build, {"air": true})
 	assert_true(str(ign_p2.comparison_lines).contains("8.00") and str(ign_p2.comparison_lines).contains("12.00"), "Rank-2 air_ignition preview shows 8.00 -> 12.00 m/s")
@@ -70,21 +85,69 @@ func run() -> void:
 		var visible_text := _visible_text(panel)
 		assert_true(visible_text.contains("1.50") and visible_text.contains("1.32"), "Visible default card displays actual before/after stats")
 		assert_true(visible_text.contains("4.00") and visible_text.contains("8.00"), "Visible default card displays repeatable before/after values")
-		assert_true(visible_text.contains("+100%"), "Visible default card renders repeatable relative_text")
-		assert_true(visible_text.contains("变化：新增"), "Visible default card renders relative_text on Rank-0 non-stat card")
-		assert_true(visible_text.contains("8.2") and visible_text.contains("14.6"), "Visible header shows clear time and finish speed")
-		assert_false(visible_text.contains("225"), "Visible header omits next length")
+		assert_true(visible_text.contains("+100%"), "Visible default card renders repeatable relative badge")
+		assert_true(visible_text.contains("NEW"), "Visible default card renders NEW badge on Rank-0 unlock")
+		assert_true(visible_text.contains("8.20 s") and visible_text.contains("14.6 m/s"), "Visible header shows clear time and finish speed")
+		assert_true(visible_text.contains("225 m"), "Visible header briefly shows next level length")
 		assert_false(visible_text.contains("坠落"), "Visible header omits fall count")
-		assert_false(visible_text.contains("选择「"), "Pick button does not repeat the card title")
-		assert_true(visible_text.contains(preview.short_cost), "Visible default card shows short cost")
+		assert_false(visible_text.contains("通关耗时"), "Visible header uses icons instead of verbose text prefix")
+		assert_false(visible_text.contains("示例 ·"), "Default card omits verbose example prefix")
+		assert_false(visible_text.contains("变化："), "Default card omits verbose relative prefix")
+		assert_false(visible_text.contains(preview.short_cost), "Default card omits tradeoff prose")
 		assert_false(visible_text.contains("额外自推合计最多45m/s/步"), "Default card hides F1 protection details")
 		assert_false(visible_text.contains("当前路线有对应机会"), "Default card hides F1 opportunity line")
+		panel.call("show_choices", 5, previews, 0.0, {"elapsed_s": 8.2, "finish_speed_mps": 14.6})
+		assert_false(_visible_text(panel).contains("→ 0 m"), "Visible header hides next-track pill when next_length_m <= 0")
+		panel.call("show_choices", 5, previews, 225.0, {"elapsed_s": 8.2, "finish_speed_mps": 14.6, "remaining_s": 6.0, "falls": 1})
 		var key := InputEventKey.new()
 		key.keycode = KEY_F1
 		key.pressed = true
 		panel._unhandled_input(key)
 		assert_true(bool(panel.get("details_open")), "F1 expands details")
 		assert_true(_visible_text(panel).contains("额外自推合计最多45m/s/步"), "F1 reveals protection details")
+		panel._unhandled_input(key)
+		assert_false(bool(panel.get("details_open")), "Second F1 collapses details")
+		assert_false(_has_blocking_child_control(panel._card_panels[1]), "Default card children do not swallow mouse clicks before card gui_input")
+		panel._card_panels[2].mouse_entered.emit()
+		assert_eq(int(panel.get("_selected_idx")), 2, "Hovering card updates selected index")
+		var chosen_idx := [-1]
+		panel.upgrade_chosen.connect(func(idx: int): chosen_idx[0] = idx)
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		panel._card_panels[1].gui_input.emit(click)
+		assert_eq(chosen_idx[0], 1, "Left-clicking card directly emits upgrade_chosen with clicked index")
+		assert_false(panel.visible, "Choosing a card via click closes draft panel")
+		var locked_lens := UpgradeEffects.preview(catalog.get_upgrade("wave_lens"), BuildState.new(), {})
+		var mixed_previews: Array[Dictionary] = [locked_lens, preview]
+		panel.show_choices(5, mixed_previews, 225.0, {"elapsed_s": 8.2, "finish_speed_mps": 14.6})
+		await scene_tree.process_frame
+		chosen_idx[0] = -1
+		panel._card_panels[0].gui_input.emit(click)
+		assert_eq(chosen_idx[0], -1, "Left-clicking ineligible card does not emit upgrade_chosen")
+		assert_true(panel.visible, "Left-clicking ineligible card keeps draft panel open")
+		scene_tree.root.size = Vector2i(1280, 720)
+		await scene_tree.process_frame
+		await scene_tree.process_frame
+		var hover_ev := InputEventMouseMotion.new()
+		hover_ev.position = panel._card_panels[1].get_global_rect().get_center()
+		hover_ev.global_position = hover_ev.position
+		scene_tree.root.push_input(hover_ev)
+		assert_eq(scene_tree.root.gui_get_hovered_control(), panel._card_panels[1], "Hovered control at card center is the card PanelContainer itself")
+		assert_eq(int(panel.get("_selected_idx")), 1, "Moving mouse onto card highlights that card")
+		var center_click := InputEventMouseButton.new()
+		center_click.button_index = MOUSE_BUTTON_LEFT
+		center_click.pressed = true
+		center_click.position = hover_ev.position
+		center_click.global_position = hover_ev.position
+		scene_tree.root.push_input(center_click)
+		var center_release := InputEventMouseButton.new()
+		center_release.button_index = MOUSE_BUTTON_LEFT
+		center_release.pressed = false
+		center_release.position = hover_ev.position
+		center_release.global_position = hover_ev.position
+		scene_tree.root.push_input(center_release)
+		assert_eq(chosen_idx[0], 1, "Viewport click at card center passes through child labels/pills to card gui_input")
 		var empty: Array[Dictionary] = []
 		panel.show_choices(5, empty, 225.0, {})
 		var continued := [false]
@@ -172,6 +235,22 @@ func run() -> void:
 	assert_false(w_left.visible or w_right.visible, "Releasing left+right hides both HUD palms")
 	world.queue_free()
 	await scene_tree.process_frame
+
+func _has_blocking_child_control(root: Control) -> bool:
+	for child in root.get_children():
+		if _child_blocks_mouse(child):
+			return true
+	return false
+
+func _child_blocks_mouse(node: Node) -> bool:
+	if node is CanvasItem and not node.visible:
+		return false
+	if node is Control and node.mouse_filter == Control.MOUSE_FILTER_STOP:
+		return true
+	for child in node.get_children():
+		if _child_blocks_mouse(child):
+			return true
+	return false
 
 func _visible_text(node: Node) -> String:
 	if node is CanvasItem and not node.is_visible_in_tree():
