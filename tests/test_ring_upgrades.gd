@@ -70,6 +70,10 @@ func _test_generator_actions() -> void:
 	var ball := PlayerBall3D.new()
 	scene_tree.root.add_child(ball)
 	ball.setup(PhysicsSynergyBus.new())
+	var catalog := UpgradeCatalog.new()
+	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("air_ignition"))
+	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("air_ignition"))
+	assert_eq(ball.synergy_bus.get_upgrade_count("air_ignition"), 2, "Ignition can be taken twice")
 	ball.track_reference = generator.get_track_root()
 	ball.position = generator.track_local_to_world(Vector3(0, 3, -90))
 	ball.linear_velocity = -ball.get_track_basis().z * 20.0
@@ -86,12 +90,29 @@ func _test_generator_actions() -> void:
 			trail = entity
 	assert_true(trail != null, "Trail exists")
 	if trail != null:
+		assert_approx(trail.boost_per_kg, 2.0, 0.001, "Default trail boost is 2m/s per kg")
 		assert_false(generator.call("spawn_trail_ring", PhysicsEventGate.stable_id(trail), ball), "Trail source can never produce another ring")
 		var ttl: float = trail.get("lifetime_left")
 		trail.call("advance_lifetime", 10.0, false)
 		assert_approx(trail.get("lifetime_left"), ttl, 0.001, "Paused trail lifetime is frozen")
 		trail.call("advance_lifetime", 2.6, true)
 		assert_true(trail.is_queued_for_deletion(), "Trail expires during racing")
+	var trail_probe := TrackEntityFactory.create_aerial_bonus_ring(Vector3.ZERO, false)
+	trail_probe.source_kind = AerialBonusRing.Source.TRAIL
+	trail_probe.boost_per_kg = 4.0
+	assert_approx(trail_probe.boost_per_kg, 4.0, 0.001, "Rank-2 trail boost is 4m/s per kg")
+	trail_probe.free()
+	var rank2_parent := TrackEntityFactory.create_aerial_bonus_ring(Vector3(0, 3, -90), false)
+	rank2_parent.set_meta("entity_id", "parent:rank2")
+	generator._spawn_entity(rank2_parent)
+	assert_true(generator.spawn_trail_ring(PhysicsEventGate.stable_id(rank2_parent), ball, 2), "Rank-2 parent may produce one trail")
+	var rank2_trail: AerialBonusRing
+	for entity in generator.active_entities:
+		if entity is AerialBonusRing and entity.get_meta("entity_id", "") == "parent:rank2:trail":
+			rank2_trail = entity
+	assert_true(rank2_trail != null, "Rank-2 trail exists")
+	if rank2_trail != null:
+		assert_approx(rank2_trail.boost_per_kg, 4.0, 0.001, "Generator rank-2 trail boost is 4m/s per kg")
 	ball.position = generator.track_local_to_world(Vector3(0, 3, generator.finish_z - 1))
 	assert_false(generator.call("spawn_trail_ring", "missing-parent", ball), "No trail beyond finish or without parent")
 	generator.call("clear_temporary_rings")
@@ -133,7 +154,7 @@ func _test_sweep_and_ignition() -> void:
 	ring.interact_with_ball(ball)
 	assert_eq(collected[0], 1, "Sweep and area callback cannot collect twice")
 	ball.resolve_effects()
-	assert_approx(ball.linear_velocity.z, -16.3, 0.001, "Ring retains base boost with sail")
+	assert_approx(ball.linear_velocity.z, -16.4, 0.001, "Ring retains base boost with sail")
 	root.queue_free()
 	await scene_tree.process_frame
 

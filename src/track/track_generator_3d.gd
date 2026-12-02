@@ -26,6 +26,7 @@ var _finish_root: Node3D
 var _consumed_ids: Dictionary = {}
 var bloom_chance := BalanceConfig.RING_BLOOM_CHANCE
 var _bloom_enabled := false
+var _bloom_rank := 0
 var _bloom_spawned: Dictionary = {}
 var _trail_attempted: Dictionary = {}
 
@@ -56,6 +57,7 @@ func world_to_track_local(world_pos: Vector3) -> Vector3:
 
 func clear_track() -> void:
 	_bloom_enabled = false
+	_bloom_rank = 0
 	_bloom_spawned.clear()
 	_trail_attempted.clear()
 	_consumed_ids.clear()
@@ -114,7 +116,9 @@ func update_window(progress_m: float, safe_progress_m: float) -> void:
 			continue
 		var chunk: TrackChunkBase = _loaded[index]
 		_loaded.erase(index)
-		_bloom_spawned.erase(index)
+		for slot_id in _bloom_spawned.keys().duplicate():
+			if int(_bloom_spawned[slot_id]) == int(index):
+				_bloom_spawned.erase(slot_id)
 		active_chunks.erase(chunk)
 		chunk.free()
 		for entity in active_entities.duplicate():
@@ -415,28 +419,36 @@ func _is_rigidbody_pos_clear(pos: Vector3, is_pin: bool = false) -> bool:
 
 
 func apply_ring_bloom(build: BuildState) -> void:
-	_bloom_enabled = build.get_level("ring_bloom") > 0
+	_bloom_rank = build.get_level("ring_bloom")
+	_bloom_enabled = _bloom_rank > 0
 	if not _bloom_enabled:
 		return
 	for index in _loaded:
 		_spawn_bloom_for_record(index)
 
 func _spawn_bloom_for_record(index: int) -> void:
-	if _bloom_spawned.has(index):
-		return
+	var spawned := 0
 	for slot in plan.extra_ring_slots(index):
-		if float(slot.roll) >= bloom_chance or _consumed_ids.has(slot.id):
+		var slot_id := String(slot.id)
+		var bloom_parts := slot_id.split(":bloom:")
+		var bloom_index := int(bloom_parts[1]) if bloom_parts.size() == 2 else 1
+		if bloom_index > mini(_bloom_rank, 3) or spawned >= mini(_bloom_rank, 3):
+			continue
+		if _bloom_spawned.has(slot_id) or _consumed_ids.has(slot_id):
+			continue
+		if float(slot.roll) >= bloom_chance:
 			continue
 		if not has_safe_flight_region(slot.position):
 			continue
 		var ring := TrackEntityFactory.create_aerial_bonus_ring(slot.position, false)
 		ring.source_kind = AerialBonusRing.Source.BLOOM
-		ring.set_meta("entity_id", slot.id)
+		ring.set_meta("entity_id", slot_id)
 		ring.set_meta("chunk_index", index)
 		_spawn_entity(ring)
-		_bloom_spawned[index] = true
+		_bloom_spawned[slot_id] = index
+		spawned += 1
 
-func spawn_trail_ring(parent_id: String, ball: PlayerBall3D) -> bool:
+func spawn_trail_ring(parent_id: String, ball: PlayerBall3D, trail_rank: int = 1) -> bool:
 	if _trail_attempted.has(parent_id) or ball == null or ball.is_respawning:
 		return false
 	var local := world_to_track_local(ball.global_position)
@@ -461,6 +473,7 @@ func spawn_trail_ring(parent_id: String, ball: PlayerBall3D) -> bool:
 		return false
 	var ring := TrackEntityFactory.create_aerial_bonus_ring(candidate, false)
 	ring.source_kind = AerialBonusRing.Source.TRAIL
+	ring.boost_per_kg = AerialBonusRing.RING_BOOST_PER_KG * float(maxi(1, trail_rank))
 	ring.set_meta("entity_id", parent_id + ":trail")
 	_spawn_entity(ring)
 	return true

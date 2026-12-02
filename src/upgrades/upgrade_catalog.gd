@@ -20,9 +20,9 @@ func _init() -> void:
 	_add("external_sail", "借力帆", "场景有利外力每级 +20%", "只影响设施推进和顺风、上升风分量；不放大卡牌推进。")
 	_add("wave_lens", "扩散膜", "卡牌波范围每级 +25%", "不增加中心冲量，最终半径最多12m。").requires_capability = "emits_wave"
 	_physical("air_steering", "空中舵", "空中侧推系数 +0.12", "最高1.60，不产生前向推进。", "air_control", 0.12)
-	_add("ring_bloom", "星环繁殖", "合法候选位置有50%概率多出现一个星环", "不改变基础赛道；可能本关没有新增环。").max_rank = 1
-	_add("air_ignition", "滞空点火", "连续腾空0.8秒后，前向速度 +4m/s", "每次腾空一次；稳定落地才重置，救援不触发。").max_rank = 1
-	_add("ring_trail", "追星尾迹", "穿过普通星环，在前方留下短暂追击环", "追击环存在2.5秒，且绝不再产生新环。").max_rank = 1
+	_add("ring_bloom", "星环繁殖", "每级有50%概率多一个候选星环", "最多3个额外环，不改变基础赛道。").max_rank = 3
+	_add("air_ignition", "滞空点火", "每级在合格腾空后 +4m/s", "每次腾空一次；稳定落地才重置。")
+	_add("ring_trail", "追星尾迹", "每级让追击环推进 +2m/s", "追击环存在2.5秒，绝不再产生新环。")
 
 func _add(id: String, title: String, description: String, tradeoff: String) -> UpgradeDefinition:
 	var def := UpgradeDefinition.new(id, title, description, tradeoff)

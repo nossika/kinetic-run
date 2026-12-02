@@ -10,6 +10,7 @@ var lifetime_left := -1.0
 
 const RING_BOOST_PER_KG: float = 2.0
 
+var boost_per_kg: float = RING_BOOST_PER_KG
 var is_collected: bool = false
 var with_ground_stem: bool = true
 var _visual_root: Node3D = null
@@ -77,7 +78,7 @@ func interact_with_ball(ball: PlayerBall3D) -> void:
 	is_collected = true
 	visible = false
 	var origin := global_position if is_inside_tree() else position
-	ball.notify_external_boost(RING_BOOST_PER_KG * ball.mass, origin, PhysicsEventGate.stable_id(self), ["ring_base", "ring_bloom", "ring_trail"][source_kind])
+	ball.notify_external_boost(boost_per_kg * ball.mass, origin, PhysicsEventGate.stable_id(self), ["ring_base", "ring_bloom", "ring_trail"][source_kind])
 	ring_collected.emit(self)
 	queue_free()
 

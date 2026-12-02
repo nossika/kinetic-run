@@ -109,5 +109,6 @@ func extra_ring_slots(chunk_index: int) -> Array[Dictionary]:
 		var pos: Vector3 = base.position + Vector3(0, 0.6, -4.0)
 		if record.type == "RampGap":
 			pos.z = record.entry_z - 11.0
-		slots.append({"id": record.id + ":bloom", "position": pos, "roll": rng.randf(), "chunk_index": chunk_index})
+		for bloom_index in range(1, 4):
+			slots.append({"id": "%s:bloom:%d" % [record.id, bloom_index], "position": pos, "roll": rng.randf(), "chunk_index": chunk_index})
 	return slots

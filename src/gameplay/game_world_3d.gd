@@ -446,7 +446,7 @@ func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
 		return
 	telemetry.record_event(["ring_base", "ring_bloom", "ring_trail"][ring.source_kind], PhysicsEventGate.stable_id(ring))
 	if synergy_bus.get_upgrade_count("ring_trail") > 0 and ring.source_kind != AerialBonusRing.Source.TRAIL:
-		track_generator.spawn_trail_ring(PhysicsEventGate.stable_id(ring), player_ball)
+		track_generator.spawn_trail_ring(PhysicsEventGate.stable_id(ring), player_ball, synergy_bus.get_upgrade_count("ring_trail"))
 	_refresh_hud()
 
 

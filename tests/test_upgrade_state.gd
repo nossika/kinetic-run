@@ -23,12 +23,15 @@ func run() -> void:
 	assert_false(effects.preview(catalog.get_upgrade("wave_lens"), build, {}).eligible, "Lens requires wave capability")
 	build.apply_upgrade(catalog.get_upgrade("landing_wave"))
 	assert_true(effects.preview(catalog.get_upgrade("wave_lens"), build, {}).eligible)
-	for id in ["ring_bloom", "air_ignition", "ring_trail"]:
+	var opportunities := {"land": true, "smash": true, "rebound": true, "air": true, "ring": true, "wind": true, "boost": true}
+	for id in ["air_ignition", "ring_trail"]:
 		build.apply_upgrade(catalog.get_upgrade(id))
-		assert_false(effects.preview(catalog.get_upgrade(id), build, {}).eligible, "Single-rank trait excluded")
+		assert_true(effects.preview(catalog.get_upgrade(id), build, opportunities).eligible, "Speed ring traits stay repeatable")
+	for _i in range(3):
+		build.apply_upgrade(catalog.get_upgrade("ring_bloom"))
+	assert_false(effects.preview(catalog.get_upgrade("ring_bloom"), build, opportunities).eligible, "Bloom stops at three extra rolls")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 999
-	var opportunities := {"land": true, "smash": true, "rebound": true, "air": true, "ring": true, "wind": true, "boost": true}
 	for pick in range(100):
 		var before: Dictionary = build.levels.duplicate(true)
 		var history_before: Array = build.history.duplicate(true)
