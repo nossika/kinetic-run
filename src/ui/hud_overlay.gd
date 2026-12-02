@@ -293,16 +293,34 @@ func _build_palms() -> void:
 	_left_palm = PushPalm.new()
 	_left_palm.name = "LeftPalm"
 	_left_palm.from_left = true
-	_left_palm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_anchor_palm(_left_palm, true)
 	_left_palm.visible = false
 	add_child(_left_palm)
 
 	_right_palm = PushPalm.new()
 	_right_palm.name = "RightPalm"
 	_right_palm.from_left = false
-	_right_palm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_anchor_palm(_right_palm, false)
 	_right_palm.visible = false
 	add_child(_right_palm)
+
+
+func _anchor_palm(palm: Control, on_left: bool) -> void:
+	palm.anchor_top = 0.5
+	palm.anchor_bottom = 0.5
+	palm.offset_top = -60.0
+	palm.offset_bottom = 60.0
+	if on_left:
+		palm.anchor_left = 0.0
+		palm.anchor_right = 0.0
+		palm.offset_left = 16.0
+		palm.offset_right = 112.0
+	else:
+		palm.anchor_left = 1.0
+		palm.anchor_right = 1.0
+		# Sit just inside the right-edge track panel so the palm stays on the right.
+		palm.offset_left = -200.0
+		palm.offset_right = -104.0
 
 
 func update_thrust_indicators(thrust_axis: float) -> void:

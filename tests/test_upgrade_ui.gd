@@ -47,6 +47,11 @@ func run() -> void:
 		var track_bar: ProgressBar = hud.find_child("TrackBar", true, false)
 		var left_palm: Control = hud.find_child("LeftPalm", true, false)
 		var right_palm: Control = hud.find_child("RightPalm", true, false)
+		assert_lt(left_palm.anchor_right, 0.5, "Left palm anchors to the left side")
+		assert_gt(right_palm.anchor_left, 0.5, "Right palm anchors to the right side")
+		await scene_tree.process_frame
+		assert_lt(left_palm.get_global_rect().end.x, hud.size.x * 0.5, "Left palm rect stays on the left half")
+		assert_gt(right_palm.get_global_rect().position.x, hud.size.x * 0.5, "Right palm rect stays on the right half")
 		run.time_remaining = 30.0
 		hud.call("update_from_state", run, build, {"length_m": 500.0}, 0.0, 0.0)
 		assert_approx(time_bar.value, 0.0, 0.1, "Full time leaves the time bar empty")
