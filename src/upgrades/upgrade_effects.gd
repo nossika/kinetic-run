@@ -21,6 +21,8 @@ static func is_eligible(def: UpgradeDefinition, build: BuildState) -> bool:
 					can_expand = true
 		if not can_expand:
 			return false
+	if def.id == "air_ignition":
+		return BalanceConfig.AIR_IGNITION_DELTA_V * float(rank) < BalanceConfig.MAX_STEP_BOOST - 0.000001
 	if not def.stat_key.is_empty():
 		return absf(clipped_increment(def, build.stats)) > 0.000001
 	return true
@@ -56,9 +58,10 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 			if absf(difference) > 0.000001:
 				deltas[key] = difference
 				var before_value := build.stats.get_stat(key)
-				var percent := (clone.stats.get_stat(key) / before_value - 1.0) * 100.0 if absf(before_value) > 0.000001 else 0.0
-				relative_parts.append("%+0.0f%%" % percent)
-				lines.append("%s：%.2f → %.2f  %+0.0f%%" % [stat_label(key), before_value, clone.stats.get_stat(key), percent])
+				var rel_str := "%+0.0f%%" % ((clone.stats.get_stat(key) / before_value - 1.0) * 100.0) if absf(before_value) > 0.000001 else "%+0.2f" % difference
+				relative_parts.append(rel_str)
+				var cap_note := "（已达上限）" if not def.stat_key.is_empty() and key == def.stat_key and absf(difference) + 0.0001 < absf(def.increment) else ""
+				lines.append("%s：%.2f → %.2f  %s%s" % [stat_label(key), before_value, clone.stats.get_stat(key), rel_str, cap_note])
 	var example := example_for(def, before + int(eligible), clone.stats)
 	var comparisons := comparison_lines(def, build, clone)
 	if lines.is_empty():
@@ -72,6 +75,25 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 			if old_example.has(metric) and example.has(metric) and float(old_example[metric]) > 0.000001:
 				relative_parts.append("%+0.0f%%" % ((float(example[metric]) / float(old_example[metric]) - 1.0) * 100.0))
 				break
+		if relative_parts.is_empty() and def.id in ["loss_cell", "ring_bloom"]:
+			if before == 0:
+				relative_parts.append("新增")
+			else:
+				relative_parts.append("%+0.0f%%" % ((float(before + 1) / float(before) - 1.0) * 100.0))
+		elif relative_parts.is_empty() and def.id == "air_ignition":
+			var old_dv := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(before))
+			var new_dv := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(before + 1))
+			if old_dv <= 0.000001:
+				relative_parts.append("新增")
+			else:
+				relative_parts.append("%+0.0f%%" % ((new_dv / old_dv - 1.0) * 100.0))
+		elif relative_parts.is_empty() and def.id == "ring_trail":
+			var old_trail := 0.0 if before <= 0 else minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(before) * build.stats.get_stat("external_boost_mult"))
+			var new_trail := minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(before + 1) * clone.stats.get_stat("external_boost_mult"))
+			if old_trail <= 0.000001:
+				relative_parts.append("新增")
+			else:
+				relative_parts.append("%+0.0f%%" % ((new_trail / old_trail - 1.0) * 100.0))
 		if relative_parts.is_empty() and not example.is_empty():
 			relative_parts.append("新增")
 	var short_cost := def.tradeoff
@@ -158,12 +180,18 @@ static func comparison_lines(def: UpgradeDefinition, before: BuildState, after: 
 				var new := example_for(owned, after.get_level(owned.id), after.stats)
 				lines.append("%s范围 %.2f → %.2f m（最多12m）" % [owned.title, old.radius, new.radius])
 	elif def.id == "ring_bloom":
-		lines.append("额外候选位置：0%% → 50%%生成机会")
+		lines.append("额外候选：%d → %d 个（每次50%%机会）" % [a, b])
+		lines.append("每关最多3个额外环，不改变基础赛道")
 	elif def.id == "air_ignition":
-		lines.append("腾空0.80s：+4.00m/s，每次飞行一次")
+		var before_dv := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(a))
+		var after_dv := minf(BalanceConfig.MAX_STEP_BOOST, BalanceConfig.AIR_IGNITION_DELTA_V * float(b))
+		lines.append("腾空%.2fs提速：%.2f → %.2f m/s" % [BalanceConfig.AIR_IGNITION_DELAY, before_dv, after_dv])
+		lines.append("每次飞行一次；稳定落地后重置")
 	elif def.id == "ring_trail":
-		lines.append("追击环存在2.50s；基础推进+2.00m/s")
-		lines.append("追击环不再生成新环")
+		var before_boost := 0.0 if a <= 0 else minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(a) * before.stats.get_stat("external_boost_mult"))
+		var after_boost := minf(BalanceConfig.MAX_STEP_BOOST, AerialBonusRing.RING_BOOST_PER_KG * float(b) * after.stats.get_stat("external_boost_mult"))
+		lines.append("追击环推进：%.2f → %.2f m/s" % [before_boost, after_boost])
+		lines.append("存在%.2fs，追击环不再生成新环" % BalanceConfig.TRAIL_LIFETIME)
 	else:
 		lines.append("实际收益取决于路线、接触和操作")
 	return lines

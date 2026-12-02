@@ -5,7 +5,7 @@ var _upgrades: Array[UpgradeDefinition] = []
 var _by_id: Dictionary = {}
 
 func _init() -> void:
-	_physical("ballast", "配重块", "质量 +0.40kg", "撞击更有力，加速变慢。", "mass", 0.4)
+	_physical("ballast", "配重块", "质量 +0.40kg", "撞击更有力，加速变缓。", "mass", 0.4)
 	_physical("light_shell", "轻质外壳", "质量 -0.18kg", "固定冲量提速更大，撞击更轻。", "mass", -0.18)
 	_physical("elastic_skin", "高弹外皮", "弹性 +0.10", "更容易弹离地面路线。", "bounce", 0.1)
 	_physical("wide_shell", "膨胀外壳", "半径 +0.07m，质量不变", "更容易碰到障碍。", "radius", 0.07)
@@ -20,9 +20,9 @@ func _init() -> void:
 	_add("external_sail", "借力帆", "场景有利外力每级 +20%", "只影响设施推进和顺风、上升风分量；不放大卡牌推进。")
 	_add("wave_lens", "扩散膜", "卡牌波范围每级 +25%", "不增加中心冲量，最终半径最多12m。").requires_capability = "emits_wave"
 	_physical("air_steering", "空中舵", "空中侧推系数 +0.12", "最高1.60，不产生前向推进。", "air_control", 0.12)
-	_add("ring_bloom", "星环繁殖", "每级有50%概率多一个候选星环", "最多3个额外环，不改变基础赛道。").max_rank = 3
+	_add("ring_bloom", "星环繁殖", "每级增加一次50%候选星环机会", "每关最多3个额外环，不改变基础赛道。").max_rank = 3
 	_add("air_ignition", "滞空点火", "每级在合格腾空后 +4m/s", "每次腾空一次；稳定落地才重置。")
-	_add("ring_trail", "追星尾迹", "每级让追击环推进 +2m/s", "追击环存在2.5秒，绝不再产生新环。")
+	_add("ring_trail", "追星尾迹", "追击环推进每级 +2m/s", "追击环存在2.5秒，绝不再产生新环。")
 
 func _add(id: String, title: String, description: String, tradeoff: String) -> UpgradeDefinition:
 	var def := UpgradeDefinition.new(id, title, description, tradeoff)

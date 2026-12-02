@@ -323,11 +323,11 @@ func _anchor_palm(palm: Control, on_left: bool) -> void:
 		palm.offset_right = -104.0
 
 
-func update_thrust_indicators(thrust_axis: float) -> void:
+func update_thrust_indicators(thrust_axis: float, left_active: bool = false, right_active: bool = false) -> void:
 	if _left_palm == null or _right_palm == null:
 		return
-	var left_on := thrust_axis < -0.05
-	var right_on := thrust_axis > 0.05
+	var left_on := left_active or thrust_axis < -0.05
+	var right_on := right_active or thrust_axis > 0.05
 	_left_palm.visible = left_on
 	_left_palm.pressing = left_on
 	_right_palm.visible = right_on
@@ -343,7 +343,9 @@ func update_from_state(run: RunState, build: BuildState, report: Dictionary, pro
 	_timer_label.add_theme_color_override("font_color", UiTheme.CORAL_ALERT if run.time_remaining <= 8 else UiTheme.INK_PRIMARY)
 	_seed_label.text = "种子: %s" % run.seed_text
 	var respawning := bool(report.get("respawning", false))
-	update_thrust_indicators(0.0 if respawning else thrust_axis)
+	var left_on := false if respawning else bool(report.get("thrust_left", thrust_axis < -0.05))
+	var right_on := false if respawning else bool(report.get("thrust_right", thrust_axis > 0.05))
+	update_thrust_indicators(0.0 if respawning else thrust_axis, left_on, right_on)
 	_time_bar.value = clampf(1.0 - run.time_remaining / BalanceConfig.ROUND_SECONDS, 0.0, 1.0) * 100.0
 	_track_bar.value = clampf(progress_m / maxf(1.0, length), 0.0, 1.0) * 100.0
 	_remaining_label.text = "剩余 %.0f m" % maxf(0.0, length - progress_m)

@@ -23,6 +23,8 @@ var override_tilt_input: Variant = null
 var telemetry := RunTelemetry.new()
 var _finish_pending: bool = false
 var _previous_local_pos := Vector3.ZERO
+var _thrust_left_active: bool = false
+var _thrust_right_active: bool = false
 
 var _vfx_rings: Array[Dictionary] = []
 
@@ -193,6 +195,8 @@ func _refresh_start_screen_state_and_preview() -> void:
 	run_state.begin_level(1)
 	synergy_bus.reset_level_transient()
 	thrust_controller.reset()
+	_thrust_left_active = false
+	_thrust_right_active = false
 
 	track_generator.generate_track(1, run_state.run_seed)
 	player_ball.track_reference = track_generator.get_track_root()
@@ -279,6 +283,8 @@ func _start_level(level: int) -> void:
 	telemetry.begin_level(level, RunState.target_length_for_level(level))
 	synergy_bus.reset_level_transient()
 	thrust_controller.reset()
+	_thrust_left_active = false
+	_thrust_right_active = false
 
 	track_generator.generate_track(level, run_state.run_seed)
 	track_generator.apply_ring_bloom(synergy_bus.build)
@@ -343,7 +349,10 @@ func simulate_race_step(delta: float) -> void:
 
 func _read_tilt_input() -> float:
 	if override_tilt_input != null:
-		return clampf(float(override_tilt_input), -1.0, 1.0)
+		var clamped := clampf(float(override_tilt_input), -1.0, 1.0)
+		_thrust_left_active = clamped < -0.05
+		_thrust_right_active = clamped > 0.05
+		return clamped
 
 	var left_pressed := (
 		Input.is_key_pressed(KEY_LEFT)
@@ -365,6 +374,8 @@ func _read_tilt_input() -> float:
 				elif mouse_x > vp_size.x * 0.55:
 					right_pressed = true
 
+	_thrust_left_active = left_pressed
+	_thrust_right_active = right_pressed
 	var axis := 0.0
 	if left_pressed:
 		axis -= 1.0
@@ -392,6 +403,8 @@ func _enter_drafting() -> void:
 	_set_world_simulation_active(false)
 	game_state = "DRAFTING"
 	thrust_controller.reset()
+	_thrust_left_active = false
+	_thrust_right_active = false
 	player_ball.clear_thrust_indicators()
 	player_ball.set_paused(true)
 
@@ -436,6 +449,8 @@ func _enter_game_over() -> void:
 	_set_world_simulation_active(false)
 	game_state = "GAME_OVER"
 	thrust_controller.reset()
+	_thrust_left_active = false
+	_thrust_right_active = false
 	player_ball.clear_thrust_indicators()
 	player_ball.set_paused(true)
 	_refresh_hud()
@@ -517,10 +532,13 @@ func _refresh_hud() -> void:
 		return
 	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
 	var progress := clampf(BalanceConfig.START_Z - local_pos.z, 0.0, track_generator.total_length)
+	var racing := game_state == "RACING" and not player_ball.is_respawning
 	var report := telemetry.current.duplicate()
 	report.merge({"length_m": track_generator.total_length, "speed_mps": player_ball.linear_velocity.length(),
 		"energy_j": synergy_bus.loss_cell.energy_j, "capacity_j": synergy_bus.loss_cell.capacity_j,
-		"respawning": player_ball.is_respawning}, true)
+		"respawning": player_ball.is_respawning,
+		"thrust_left": racing and (_thrust_left_active or thrust_controller.current_axis < -0.05),
+		"thrust_right": racing and (_thrust_right_active or thrust_controller.current_axis > 0.05)}, true)
 	hud_overlay.update_from_state(run_state, synergy_bus.build, report, progress, thrust_controller.current_axis)
 
 

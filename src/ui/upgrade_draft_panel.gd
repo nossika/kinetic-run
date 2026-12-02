@@ -67,7 +67,7 @@ func show_choices(cleared_level: int, previews: Array[Dictionary], next_length_m
 	_selected_idx = 0
 	details_open = false
 	visible = true
-	_title_label.text = "通关用时  %.2f s" % float(report.get("elapsed_s", 0.0))
+	_title_label.text = "通关耗时  %.2f s" % float(report.get("elapsed_s", 0.0))
 	_report_label.text = "冲线速度  %.1f m/s" % float(report.get("finish_speed_mps", 0.0))
 	_continue_button.visible = _choices.size() < 3
 	_rebuild_cards()
@@ -90,7 +90,13 @@ func _rebuild_cards() -> void:
 		card.add_child(body)
 		body.add_child(_label("[%d]  Lv.%d → Lv.%d" % [idx + 1, preview.level_before, preview.level_after], 15))
 		body.add_child(_label(preview.title, 25))
-		body.add_child(_label("\n".join(preview.primary_lines), 18))
+		var primary_text := "\n".join(preview.primary_lines)
+		body.add_child(_label(primary_text, 18))
+		var rel := str(preview.get("relative_text", ""))
+		if not rel.is_empty() and (preview.get("actual_stat_deltas", {}).is_empty() or not primary_text.contains(rel)):
+			var rel_label := _label("变化：" + rel, 16)
+			rel_label.add_theme_color_override("font_color", UiTheme.SAGE_ACCENT)
+			body.add_child(rel_label)
 		var cost := _label(str(preview.get("short_cost", preview.tradeoff)), 15)
 		cost.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		body.add_child(cost)
