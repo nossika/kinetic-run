@@ -8,55 +8,25 @@ var _mass_label: Label = null
 var _cell_label: Label = null
 var _cell_bar: ProgressBar
 var _event_label: Label
-var _progress_bar: ProgressBar = null
+var _time_bar: ProgressBar = null
+var _track_bar: ProgressBar = null
+var _remaining_label: Label = null
+var _left_palm: PushPalm = null
+var _right_palm: PushPalm = null
 var _respawn_pill: PanelContainer = null
 var _respawn_banner: Label = null
 var _controls_hint: Label = null
 var _upgrades_label: Label = null
 
 var _seed_label: Label = null
-var _left_thrust_badge: PanelContainer = null
-var _left_thrust_label: Label = null
-var _right_thrust_badge: PanelContainer = null
-var _right_thrust_label: Label = null
-
-var _thrust_active_style: StyleBoxFlat = null
-var _thrust_idle_style: StyleBoxFlat = null
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = UiTheme.build_theme()
-	_init_badge_styles()
 	_build_layout()
 	update_thrust_indicators(0.0)
-
-
-func _init_badge_styles() -> void:
-	_thrust_active_style = UiTheme.make_storybook_card_style(
-		Color(0.24, 0.76, 0.56, 0.96),
-		Color(0.16, 0.56, 0.40, 0.96),
-		12,
-		2
-	)
-	_thrust_active_style.shadow_size = 2
-	_thrust_active_style.content_margin_left = 11.0
-	_thrust_active_style.content_margin_right = 11.0
-	_thrust_active_style.content_margin_top = 4.0
-	_thrust_active_style.content_margin_bottom = 4.0
-
-	_thrust_idle_style = UiTheme.make_storybook_card_style(
-		Color(0.93, 0.88, 0.79, 0.76),
-		Color(0.80, 0.70, 0.58, 0.55),
-		12,
-		1
-	)
-	_thrust_idle_style.shadow_size = 0
-	_thrust_idle_style.content_margin_left = 11.0
-	_thrust_idle_style.content_margin_right = 11.0
-	_thrust_idle_style.content_margin_top = 4.0
-	_thrust_idle_style.content_margin_bottom = 4.0
 
 
 func _build_layout() -> void:
@@ -98,52 +68,25 @@ func _build_layout() -> void:
 	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_level_label.add_theme_font_size_override("font_size", 15)
 	_level_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
-	_level_label.text = "给我滚  ·  第 1 关  |  剩余距离 120 m"
+	_level_label.text = "第1关"
 	top_vbox.add_child(_level_label)
-
-	var timer_thrust_row := HBoxContainer.new()
-	timer_thrust_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	timer_thrust_row.add_theme_constant_override("separation", 12)
-	timer_thrust_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_vbox.add_child(timer_thrust_row)
-
-	_left_thrust_badge = PanelContainer.new()
-	_left_thrust_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_left_thrust_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	timer_thrust_row.add_child(_left_thrust_badge)
-
-	_left_thrust_label = Label.new()
-	_left_thrust_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_left_thrust_label.add_theme_font_size_override("font_size", 14)
-	_left_thrust_label.text = "◀ 左推"
-	_left_thrust_badge.add_child(_left_thrust_label)
 
 	_timer_label = Label.new()
 	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_timer_label.add_theme_font_size_override("font_size", 32)
 	_timer_label.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
 	_timer_label.text = "30.00 s"
-	timer_thrust_row.add_child(_timer_label)
+	top_vbox.add_child(_timer_label)
 
-	_right_thrust_badge = PanelContainer.new()
-	_right_thrust_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_right_thrust_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	timer_thrust_row.add_child(_right_thrust_badge)
-
-	_right_thrust_label = Label.new()
-	_right_thrust_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_right_thrust_label.add_theme_font_size_override("font_size", 14)
-	_right_thrust_label.text = "右推 ▶"
-	_right_thrust_badge.add_child(_right_thrust_label)
-
-	_progress_bar = ProgressBar.new()
-	_progress_bar.min_value = 0.0
-	_progress_bar.max_value = 100.0
-	_progress_bar.value = 0.0
-	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(0.0, 10.0)
-	_progress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_vbox.add_child(_progress_bar)
+	_time_bar = ProgressBar.new()
+	_time_bar.name = "TimeBar"
+	_time_bar.min_value = 0.0
+	_time_bar.max_value = 100.0
+	_time_bar.value = 0.0
+	_time_bar.show_percentage = false
+	_time_bar.custom_minimum_size = Vector2(0.0, 10.0)
+	_time_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_vbox.add_child(_time_bar)
 
 	var seed_pill := PanelContainer.new()
 	seed_pill.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -280,43 +223,112 @@ func _build_layout() -> void:
 	_event_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
 	sp_vbox.add_child(_event_label)
 
+	_build_track_panel()
+	_build_palms()
+
+
+func _build_track_panel() -> void:
+	var track_panel := PanelContainer.new()
+	track_panel.anchor_left = 1.0
+	track_panel.anchor_top = 0.5
+	track_panel.anchor_right = 1.0
+	track_panel.anchor_bottom = 0.5
+	track_panel.offset_left = -92.0
+	track_panel.offset_top = -170.0
+	track_panel.offset_right = -14.0
+	track_panel.offset_bottom = 170.0
+	track_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_panel.add_theme_stylebox_override(
+		"panel",
+		UiTheme.make_storybook_card_style(
+			Color(UiTheme.CREAM_BG, 0.35),
+			Color(UiTheme.WALNUT_BORDER, 0.35),
+			16,
+			1
+		)
+	)
+	add_child(track_panel)
+
+	var track_vbox := VBoxContainer.new()
+	track_vbox.add_theme_constant_override("separation", 6)
+	track_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_panel.add_child(track_vbox)
+
+	var finish_label := Label.new()
+	finish_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	finish_label.add_theme_font_size_override("font_size", 13)
+	finish_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
+	finish_label.text = "终点"
+	track_vbox.add_child(finish_label)
+
+	_track_bar = ProgressBar.new()
+	_track_bar.name = "TrackBar"
+	_track_bar.min_value = 0.0
+	_track_bar.max_value = 100.0
+	_track_bar.value = 0.0
+	_track_bar.show_percentage = false
+	_track_bar.fill_mode = ProgressBar.FILL_BOTTOM_TO_TOP
+	_track_bar.custom_minimum_size = Vector2(20.0, 180.0)
+	_track_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_track_bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_track_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track_vbox.add_child(_track_bar)
+
+	var start_label := Label.new()
+	start_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	start_label.add_theme_font_size_override("font_size", 13)
+	start_label.add_theme_color_override("font_color", UiTheme.INK_MUTED)
+	start_label.text = "始点"
+	track_vbox.add_child(start_label)
+
+	_remaining_label = Label.new()
+	_remaining_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_remaining_label.add_theme_font_size_override("font_size", 13)
+	_remaining_label.add_theme_color_override("font_color", UiTheme.INK_PRIMARY)
+	_remaining_label.text = "剩余 0 m"
+	track_vbox.add_child(_remaining_label)
+
+
+func _build_palms() -> void:
+	_left_palm = PushPalm.new()
+	_left_palm.name = "LeftPalm"
+	_left_palm.from_left = true
+	_left_palm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_left_palm.visible = false
+	add_child(_left_palm)
+
+	_right_palm = PushPalm.new()
+	_right_palm.name = "RightPalm"
+	_right_palm.from_left = false
+	_right_palm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_right_palm.visible = false
+	add_child(_right_palm)
+
 
 func update_thrust_indicators(thrust_axis: float) -> void:
-	if _left_thrust_badge == null or _right_thrust_badge == null:
+	if _left_palm == null or _right_palm == null:
 		return
 	var left_on := thrust_axis < -0.05
 	var right_on := thrust_axis > 0.05
-
-	_left_thrust_badge.add_theme_stylebox_override(
-		"panel",
-		_thrust_active_style if left_on else _thrust_idle_style
-	)
-	_left_thrust_label.add_theme_color_override(
-		"font_color",
-		Color(0.99, 1.0, 0.98, 1.0) if left_on else Color(0.52, 0.42, 0.32, 0.78)
-	)
-
-	_right_thrust_badge.add_theme_stylebox_override(
-		"panel",
-		_thrust_active_style if right_on else _thrust_idle_style
-	)
-	_right_thrust_label.add_theme_color_override(
-		"font_color",
-		Color(0.99, 1.0, 0.98, 1.0) if right_on else Color(0.52, 0.42, 0.32, 0.78)
-	)
+	_left_palm.visible = left_on
+	_left_palm.pressing = left_on
+	_right_palm.visible = right_on
+	_right_palm.pressing = right_on
 
 
 func update_from_state(run: RunState, build: BuildState, report: Dictionary, progress_m: float, thrust_axis: float) -> void:
 	if _timer_label == null:
 		return
 	var length := float(report.get("length_m", RunState.target_length_for_level(run.current_level)))
-	_level_label.text = "给我滚 · 第%d关 | 剩余距离 %.0f m" % [run.current_level, maxf(0.0, length - progress_m)]
+	_level_label.text = "第%d关" % run.current_level
 	_timer_label.text = "%.2f s" % run.time_remaining
 	_timer_label.add_theme_color_override("font_color", UiTheme.CORAL_ALERT if run.time_remaining <= 8 else UiTheme.INK_PRIMARY)
 	_seed_label.text = "种子: %s" % run.seed_text
 	var respawning := bool(report.get("respawning", false))
 	update_thrust_indicators(0.0 if respawning else thrust_axis)
-	_progress_bar.value = clampf(progress_m / maxf(1.0, length), 0.0, 1.0) * 100.0
+	_time_bar.value = clampf(1.0 - run.time_remaining / BalanceConfig.ROUND_SECONDS, 0.0, 1.0) * 100.0
+	_track_bar.value = clampf(progress_m / maxf(1.0, length), 0.0, 1.0) * 100.0
+	_remaining_label.text = "剩余 %.0f m" % maxf(0.0, length - progress_m)
 	_speed_label.text = "%.1f m/s" % float(report.get("speed_mps", 0.0))
 	_mass_label.text = "● %.2f kg" % build.stats.get_stat("mass")
 	var owns_cell := build.get_level("loss_cell") > 0
