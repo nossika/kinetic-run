@@ -5,6 +5,9 @@ func run() -> void:
 	var catalog := UpgradeCatalog.new()
 	var preview := UpgradeEffects.preview(catalog.get_upgrade("light_shell"), build, {"smash": true})
 	assert_true(preview.has("comparison_lines"), "Preview exposes comparable conditional examples")
+	assert_true(preview.has("relative_text") and str(preview.relative_text).contains("%"), "Preview exposes relative change")
+	assert_true(preview.has("short_cost") and not str(preview.short_cost).is_empty() and str(preview.short_cost).length() <= 18, "Preview exposes short cost")
+	assert_true(str(preview.primary_lines).contains("%"), "Primary line includes relative change")
 	if preview.has("comparison_lines"):
 		var text := str(preview.comparison_lines)
 		assert_true(text.contains("4.00") and text.contains("4.55"), "Fixed 6Ns shows 4.00 to 4.55m/s when mass drops 1.5 to 1.32")
@@ -14,11 +17,14 @@ func run() -> void:
 	assert_true(panel.has_method("toggle_details"), "Keyboard can open numerical details")
 	if panel.has_signal("continue_requested") and panel.has_method("toggle_details"):
 		var previews: Array[Dictionary] = [preview]
-		panel.call("show_choices", 5, previews, 225.0, {"remaining_s": 6.0, "falls": 1})
+		panel.call("show_choices", 5, previews, 225.0, {"elapsed_s": 8.2, "finish_speed_mps": 14.6, "remaining_s": 6.0, "falls": 1})
 		var text := _text(panel)
 		assert_true(text.contains("1.50") and text.contains("1.32"), "Card displays actual before/after stats")
+		assert_true(text.contains("8.2") and text.contains("14.6"), "Header shows clear time and finish speed")
+		assert_false(text.contains("225"), "Header omits next length")
+		assert_false(text.contains("坠落"), "Header omits fall count")
+		assert_false(text.contains("选择「"), "Pick button does not repeat the card title")
 		assert_true(text.contains(preview.tradeoff), "Tradeoff visible without hovering")
-		assert_true(text.contains("225") and text.contains("30"), "Draft states actual next length and fixed time")
 		var key := InputEventKey.new()
 		key.keycode = KEY_F1
 		key.pressed = true

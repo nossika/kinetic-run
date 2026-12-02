@@ -385,6 +385,7 @@ func _record_level_result(completed: bool) -> void:
 
 
 func _enter_drafting() -> void:
+	telemetry.note_finish_speed(player_ball.linear_velocity.length())
 	_finish_pending = false
 	player_ball.cancel_pending_effects("level_complete")
 	_record_level_result(true)

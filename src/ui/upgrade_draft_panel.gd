@@ -67,8 +67,8 @@ func show_choices(cleared_level: int, previews: Array[Dictionary], next_length_m
 	_selected_idx = 0
 	details_open = false
 	visible = true
-	_title_label.text = "第%d关突破 · 选择一项强化" % cleared_level
-	_report_label.text = "下一关 %.0fm / 30秒  ·  本关剩余 %.1fs  ·  坠落 %d次" % [next_length_m, report.get("remaining_s", 0.0), report.get("falls", 0)]
+	_title_label.text = "通关用时  %.2f s" % float(report.get("elapsed_s", 0.0))
+	_report_label.text = "冲线速度  %.1f m/s" % float(report.get("finish_speed_mps", 0.0))
 	_continue_button.visible = _choices.size() < 3
 	_rebuild_cards()
 
@@ -91,10 +91,7 @@ func _rebuild_cards() -> void:
 		body.add_child(_label("[%d]  Lv.%d → Lv.%d" % [idx + 1, preview.level_before, preview.level_after], 15))
 		body.add_child(_label(preview.title, 25))
 		body.add_child(_label("\n".join(preview.primary_lines), 18))
-		var comparison := _label("\n".join(preview.get("comparison_lines", [])), 15)
-		comparison.add_theme_color_override("font_color", UiTheme.SAGE_ACCENT)
-		body.add_child(comparison)
-		var cost := _label("代价 / 条件：" + preview.tradeoff, 15)
+		var cost := _label(str(preview.get("short_cost", preview.tradeoff)), 15)
 		cost.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		body.add_child(cost)
 		var details := ScrollContainer.new()
@@ -104,10 +101,17 @@ func _rebuild_cards() -> void:
 		body.add_child(details)
 		_detail_boxes.append(details)
 		var history: Array = preview.get("history_lines", [])
-		var detail_text := "当前路线有对应机会" if preview.works_now else "需要主动创造条件；当前路线不保证触发"
+		var detail_parts: Array[String] = []
+		var comparisons: Array = preview.get("comparison_lines", [])
+		if not comparisons.is_empty():
+			detail_parts.append("\n".join(PackedStringArray(comparisons)))
+		if not str(preview.get("tradeoff", "")).is_empty():
+			detail_parts.append("代价 / 条件：" + str(preview.tradeoff))
+		detail_parts.append("当前路线有对应机会" if preview.works_now else "需要主动创造条件；当前路线不保证触发")
 		if not history.is_empty():
-			detail_text += "\n已选实际增量：\n" + "\n".join(history)
-		detail_text += "\n额外自推合计最多45m/s/步，总速度保护85m/s；实际裁剪计入关卡报告。"
+			detail_parts.append("已选实际增量：\n" + "\n".join(PackedStringArray(history)))
+		detail_parts.append("额外自推合计最多45m/s/步，总速度保护85m/s；实际裁剪计入关卡报告。")
+		var detail_text := "\n".join(detail_parts)
 		var detail_label := _label(detail_text, 13)
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		details.add_child(detail_label)
@@ -117,7 +121,7 @@ func _rebuild_cards() -> void:
 		detail_button.pressed.connect(toggle_details)
 		body.add_child(detail_button)
 		var pick := Button.new()
-		pick.text = "选择「%s」" % preview.title
+		pick.text = "选择"
 		pick.disabled = not preview.eligible
 		pick.custom_minimum_size.y = 42
 		pick.pressed.connect(_confirm.bind(idx))

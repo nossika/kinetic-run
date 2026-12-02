@@ -24,7 +24,7 @@ func _capture() -> void:
 	var previews: Array[Dictionary] = []
 	for id in ["light_shell", "landing_wave", "loss_cell"]:
 		previews.append(UpgradeEffects.preview(catalog.get_upgrade(id), world.synergy_bus.build, {"land": true, "smash": true}))
-	world.draft_panel.show_choices(17, previews, world.track_generator.total_length, {"remaining_s": 7.3, "falls": 0})
+	world.draft_panel.show_choices(17, previews, world.track_generator.total_length, {"elapsed_s": 8.2, "finish_speed_mps": 14.6, "remaining_s": 7.3, "falls": 0})
 	await _save("draft-three")
 	var key := InputEventKey.new()
 	key.keycode = KEY_F1

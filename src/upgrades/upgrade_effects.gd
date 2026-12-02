@@ -48,17 +48,39 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 	var lines: Array[String] = []
 	var reason := "" if eligible else ("需要发波能力" if not def.requires_capability.is_empty() and not build.has_capability(def.requires_capability) else "已达当前上限")
 	var clone := build.copy_state()
+	var relative_parts: Array[String] = []
 	if eligible:
 		clone.apply_upgrade(def)
 		for key in StatSheet.STAT_DEFS:
 			var difference := clone.stats.get_stat(key) - build.stats.get_stat(key)
 			if absf(difference) > 0.000001:
 				deltas[key] = difference
-				lines.append("%s：%.2f → %.2f" % [stat_label(key), build.stats.get_stat(key), clone.stats.get_stat(key)])
-	if lines.is_empty():
-		lines.append(def.description)
+				var before_value := build.stats.get_stat(key)
+				var percent := (clone.stats.get_stat(key) / before_value - 1.0) * 100.0 if absf(before_value) > 0.000001 else 0.0
+				relative_parts.append("%+0.0f%%" % percent)
+				lines.append("%s：%.2f → %.2f  %+0.0f%%" % [stat_label(key), before_value, clone.stats.get_stat(key), percent])
 	var example := example_for(def, before + int(eligible), clone.stats)
 	var comparisons := comparison_lines(def, build, clone)
+	if lines.is_empty():
+		if eligible and not comparisons.is_empty() and comparisons[0] != "实际收益取决于路线、接触和操作":
+			lines.append(comparisons[0])
+		else:
+			lines.append(def.description)
+	if relative_parts.is_empty() and eligible:
+		var old_example := example_for(def, before, build.stats)
+		for metric in ["delta_v", "impulse_ns", "radius"]:
+			if old_example.has(metric) and example.has(metric) and float(old_example[metric]) > 0.000001:
+				relative_parts.append("%+0.0f%%" % ((float(example[metric]) / float(old_example[metric]) - 1.0) * 100.0))
+				break
+		if relative_parts.is_empty() and not example.is_empty():
+			relative_parts.append("新增")
+	var short_cost := def.tradeoff
+	var cut := short_cost.length()
+	for separator in ["；", "。"]:
+		var at := short_cost.find(separator)
+		if at >= 0:
+			cut = mini(cut, at)
+	short_cost = short_cost.substr(0, cut).left(18)
 	var history_lines: Array[String] = []
 	for item in build.history:
 		if item.id == def.id and not item.actual_stat_deltas.is_empty():
@@ -66,6 +88,7 @@ static func preview(def: UpgradeDefinition, build: BuildState, opportunities: Di
 				history_lines.append("%s 实际 %+0.2f" % [stat_label(key), float(item.actual_stat_deltas[key])])
 	return {"id": def.id, "title": def.title, "level_before": before, "level_after": before + int(eligible),
 		"eligible": eligible, "reason": reason, "actual_stat_deltas": deltas, "primary_lines": lines,
+		"relative_text": ", ".join(relative_parts), "short_cost": short_cost,
 		"tradeoff": def.tradeoff, "example": example, "capabilities": def.capabilities.duplicate(),
 		"works_now": works_now(def, opportunities), "comparison_lines": comparisons, "history_lines": history_lines}
 

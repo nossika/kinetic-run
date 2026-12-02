@@ -7,6 +7,7 @@ var history: Array[Dictionary] = []
 var events: Array[Dictionary] = []
 var current: Dictionary = {}
 var _finished := false
+var _finish_speed := -1.0
 
 
 func reset_run() -> void:
@@ -14,12 +15,18 @@ func reset_run() -> void:
 	events.clear()
 	current.clear()
 	_finished = false
+	_finish_speed = -1.0
 
 
 func begin_level(level: int, length_m: float) -> void:
 	current = {"level": level, "length_m": length_m, "events": {}, "receipts": {}, "rule_version": BalanceConfig.RULE_VERSION}
 	events.clear()
 	_finished = false
+	_finish_speed = -1.0
+
+
+func note_finish_speed(speed_mps: float) -> void:
+	_finish_speed = speed_mps
 
 
 func record_event(event_name: String, source_id: String) -> void:
@@ -52,6 +59,8 @@ func finish_level(completed: bool, elapsed_s: float, progress_m: float) -> Dicti
 			"remaining_s": maxf(0.0, BalanceConfig.ROUND_SECONDS - elapsed_s),
 			"falls": int(current.events.get("fall", 0)), "event_counts": current.events.duplicate(),
 			"progress_m": clampf(progress_m, 0.0, float(current.length_m))})
+		if completed and _finish_speed >= 0.0:
+			current["finish_speed_mps"] = _finish_speed
 		history.append(current.duplicate(true))
 		if history.size() > HISTORY_LIMIT:
 			history.pop_front()
