@@ -67,6 +67,33 @@ func _test_generator_actions() -> void:
 	generator.call("apply_ring_bloom", build)
 	assert_eq(_count_rings(generator, 1), bloom_ids.size(), "Repeated application cannot duplicate bloom")
 	assert_eq(before, var_to_str(generator.plan.records_in_range(0, 300)), "Live bloom leaves base plan unchanged")
+	for slot in generator.plan.extra_ring_slots(0):
+		assert_true(String(slot.id).contains(":0:"), "Bloom slot ID is anchored to base slot ID")
+	var bloom_r3_gen := TrackGenerator3D.new()
+	scene_tree.root.add_child(bloom_r3_gen)
+	bloom_r3_gen.generate_track(10, 77)
+	var bloom_r3_build := BuildState.new()
+	for _r in range(3):
+		bloom_r3_build.apply_upgrade(UpgradeCatalog.new().get_upgrade("ring_bloom"))
+	bloom_r3_gen.bloom_chance = 1.0
+	bloom_r3_gen.apply_ring_bloom(bloom_r3_build)
+	var bloom_positions: Array[Vector3] = []
+	var base_positions: Array[Vector3] = []
+	for entity in bloom_r3_gen.active_entities:
+		if entity is AerialBonusRing:
+			if entity.source_kind == AerialBonusRing.Source.BLOOM:
+				bloom_positions.append(entity.position)
+			elif entity.source_kind == AerialBonusRing.Source.BASE:
+				base_positions.append(entity.position)
+	assert_eq(bloom_positions.size(), 3, "Rank-3 bloom caps at 3 extra rings across the level")
+	for i in range(bloom_positions.size()):
+		for j in range(i + 1, bloom_positions.size()):
+			assert_gt(bloom_positions[i].distance_to(bloom_positions[j]), 2.5, "Rank-3 bloom rings occupy distinct non-overlapping positions")
+		for base_pos in base_positions:
+			assert_gt(bloom_positions[i].distance_to(base_pos), 2.5, "Bloom rings clear base rings")
+	bloom_r3_gen.update_window(500.0, 480.0)
+	assert_eq(_count_rings(bloom_r3_gen, 1), 0, "Streaming past the level cap never spawns a 4th bloom ring later in the level")
+	bloom_r3_gen.queue_free()
 	var ball := PlayerBall3D.new()
 	scene_tree.root.add_child(ball)
 	ball.setup(PhysicsSynergyBus.new())
@@ -155,6 +182,23 @@ func _test_sweep_and_ignition() -> void:
 	assert_eq(collected[0], 1, "Sweep and area callback cannot collect twice")
 	ball.resolve_effects()
 	assert_approx(ball.linear_velocity.z, -16.4, 0.001, "Ring retains base boost with sail")
+	var ball2 := PlayerBall3D.new()
+	root.add_child(ball2)
+	var bus2 := PhysicsSynergyBus.new()
+	var starter_1kg := StarterBallDefinition.new()
+	starter_1kg.mass = 1.0
+	bus2.build.set_starter(starter_1kg)
+	bus2.apply_upgrade(catalog.get_upgrade("air_ignition"))
+	bus2.apply_upgrade(catalog.get_upgrade("air_ignition"))
+	ball2.setup(bus2)
+	ball2.safe_flight_provider = func(): return true
+	var receipts2: Array = []
+	ball2.effect_receipt.connect(func(r): receipts2.append(r))
+	ball2.linear_velocity = Vector3(0, 0, -10)
+	ball2._advance_event_support(0.8)
+	ball2.resolve_effects()
+	assert_approx(ball2.linear_velocity.z, -18.0, 0.001, "Rank-2 air_ignition adds +8 m/s (8 N*s for 1 kg equivalent before caps)")
+	assert_true(receipts2.any(func(r): return r.source_id == "air_ignition" and absf(float(r.applied_delta_v) - 8.0) < 0.001), "Rank-2 air_ignition records +8 m/s applied receipt")
 	root.queue_free()
 	await scene_tree.process_frame
 

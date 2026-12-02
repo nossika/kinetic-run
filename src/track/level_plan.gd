@@ -106,9 +106,41 @@ func extra_ring_slots(chunk_index: int) -> Array[Dictionary]:
 	for base in record.slots:
 		if base.kind != "ring":
 			continue
-		var pos: Vector3 = base.position + Vector3(0, 0.6, -4.0)
-		if record.type == "RampGap":
-			pos.z = record.entry_z - 11.0
-		for bloom_index in range(1, 4):
-			slots.append({"id": "%s:bloom:%d" % [record.id, bloom_index], "position": pos, "roll": rng.randf(), "chunk_index": chunk_index})
+		var positions := _bloom_candidate_positions(record, base.position)
+		for bloom_index in range(1, positions.size() + 1):
+			slots.append({
+				"id": "%s:bloom:%d" % [base.id, bloom_index],
+				"base_id": base.id,
+				"position": positions[bloom_index - 1],
+				"roll": rng.randf(),
+				"chunk_index": chunk_index,
+			})
 	return slots
+
+func _bloom_candidate_positions(record: Dictionary, base_pos: Vector3) -> Array[Vector3]:
+	var ez := float(record.entry_z)
+	if record.type == "WaveHills":
+		return [
+			Vector3(0.0, 3.4, ez - 13.6),
+			Vector3(-3.0, 3.2, ez - 18.0),
+			Vector3(3.0, 3.2, ez - 22.4),
+		]
+	if record.type == "RampGap":
+		return [
+			Vector3(0.0, 3.1, ez - 11.0),
+			Vector3(-2.6, 2.9, ez - 20.4),
+			Vector3(2.6, 2.9, ez - 24.4),
+		]
+	if record.type == "StraightWide":
+		var inward := -signf(base_pos.x) if absf(base_pos.x) > 0.5 else 1.0
+		return [
+			Vector3(clampf(base_pos.x, -4.5, 4.5), 3.4, ez - 19.5),
+			Vector3(clampf(base_pos.x + inward * 3.6, -4.5, 4.5), 3.2, ez - 11.5),
+			Vector3(clampf(base_pos.x + inward * 7.2, -4.5, 4.5), 3.2, ez - 15.5),
+		]
+	var fallback_inward := -signf(base_pos.x) if absf(base_pos.x) > 0.5 else 1.0
+	return [
+		Vector3(clampf(base_pos.x, -4.5, 4.5), clampf(base_pos.y + 0.6, 2.2, 5.5), base_pos.z - 4.0),
+		Vector3(clampf(base_pos.x + fallback_inward * 3.2, -4.5, 4.5), clampf(base_pos.y + 0.3, 2.2, 5.5), base_pos.z - 7.5),
+		Vector3(clampf(base_pos.x - fallback_inward * 3.2, -4.5, 4.5), clampf(base_pos.y + 0.4, 2.2, 5.5), base_pos.z - 10.5),
+	]
