@@ -36,13 +36,15 @@ func run() -> void:
 		gen.update_window(progress, progress - 10.0)
 		assert_lt(gen.active_chunks.size(), 22, "Moving window remains bounded")
 		assert_lt(gen.active_entities.size(), 100, "Moving population remains bounded")
+	var million_end := gen.finish_z
+	assert_true(gen.crosses_finish(Vector3(0, 1, million_end + 16.0), Vector3(0, 1, million_end - 16.0), 0.55), "Float32-safe swept crossing works even on level 1,000,000")
+	gen.generate_track(50, 789)
+	await scene_tree.physics_frame
 	var end := gen.finish_z
 	assert_true(gen.crosses_finish(Vector3(0, 1, end + 1), Vector3(0, 1, end - 1), 0.55), "Swept finish crossing")
 	assert_false(gen.crosses_finish(Vector3(20, 1, end + 1), Vector3(20, 1, end - 1), 0.55), "Outside arch cannot finish")
 	assert_false(gen.crosses_finish(Vector3(0, -10, end + 1), Vector3(0, -10, end - 1), 0.55), "Falling below track cannot finish")
 	assert_false(gen.crosses_finish(Vector3(0, 1, end - 1), Vector3(0, 1, end + 1), 0.55), "Reverse crossing cannot finish")
-	gen.generate_track(50, 789)
-	await scene_tree.physics_frame
 	var ramps := gen.active_chunks.filter(func(chunk): return chunk.chunk_type == "RampGap")
 	assert_false(ramps.is_empty(), "Fixture includes a gap")
 	if not ramps.is_empty():

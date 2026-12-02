@@ -10,6 +10,7 @@ var _limit := 0
 var _output_path := "res://build/balance/dev-whiteball.jsonl"
 var _shape_filter := "all"
 var _max_level := 40
+var _level_override := 0
 var _rugby_damp := -1.0
 var _trace := false
 var _decision_frames := 6
@@ -26,6 +27,7 @@ func _initialize() -> void:
 			"--limit-seeds": _limit = int(parts[1])
 			"--shape": _shape_filter = parts[1]
 			"--max-level": _max_level = int(parts[1])
+			"--level": _level_override = int(parts[1])
 			"--rugby-damp": _rugby_damp = float(parts[1])
 			"--trace": _trace = parts[1] == "true"
 			"--decision-frames": _decision_frames = clampi(int(parts[1]), 1, 30)
@@ -56,12 +58,13 @@ func _run() -> void:
 				for level in range(1, 6):
 					await _race(level, seed_value, shape, "whiteball")
 		elif _mode == "run":
+			var run_shape := "sphere" if _shape_filter == "all" else _shape_filter
 			for policy in ["random", "repeat", "mechanism"]:
-				_setup(seed_value, "sphere")
+				_setup(seed_value, run_shape)
 				var rng := RandomNumberGenerator.new()
 				rng.seed = RunState.derive_draft_seed(seed_value, 0)
 				for level in range(1, _max_level + 1):
-					var record := await _race(level, seed_value, "sphere", policy)
+					var record := await _race(level, seed_value, run_shape, policy)
 					if not record.completed:
 						break
 					var previews: Array[Dictionary] = []
@@ -71,16 +74,19 @@ func _run() -> void:
 					if choice >= 0:
 						_world.synergy_bus.apply_upgrade(_world.current_draft_choices[choice])
 		elif _mode == "interaction":
+			var inter_shape := "sphere" if _shape_filter == "all" else _shape_filter
+			var inter_level := _level_override if _level_override > 0 else 10
 			var cases := BalanceAgent.interaction_cases()
 			for policy in cases:
-				_setup(seed_value, "sphere")
+				_setup(seed_value, inter_shape)
 				_apply_cards(cases[policy])
-				await _race(10, seed_value, "sphere", policy)
+				await _race(inter_level, seed_value, inter_shape, policy)
 		elif _mode == "frozen":
-			_setup(seed_value, "sphere")
+			var frozen_shape := "sphere" if _shape_filter == "all" else _shape_filter
+			_setup(seed_value, frozen_shape)
 			_apply_cards(["impact_wave", "impact_drive", "landing_wave", "landing_drive", "elastic_skin", "ring_bloom", "ring_trail", "air_ignition"])
 			for level in range(9, _max_level + 1):
-				var record := await _race(level, seed_value, "sphere", "frozen_mechanism")
+				var record := await _race(level, seed_value, frozen_shape, "frozen_mechanism")
 				if not record.completed:
 					break
 		print("BENCH %s/%s seed=%s samples=%s" % [_seed_set, _mode, seed_value, _records.size()])

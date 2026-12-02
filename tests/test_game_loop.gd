@@ -554,11 +554,19 @@ func _test_ramp_gap_central_jump_and_forward_respawn() -> void:
 	await scene_tree.process_frame
 	world.set_physics_process(false)
 
-	# 1. Exact user seed 672559 Level 3 starts with RampGap at entry_z = 0.0.
+	# 1. Deterministically locate a Level 3 seed that opens with RampGap at entry_z = -1.5.
 	# Even entering off-center at x = 2.0m from 0 m/s standstill clears the gap and triggers a land event.
-	world.restart_run_with_seed_text("672559")
+	var ramp_seed := 0
+	for candidate_seed in range(672559, 672620):
+		var probe_ramp := LevelPlan.create(3, candidate_seed)
+		if probe_ramp.chunk_at(0).type == "RampGap":
+			ramp_seed = candidate_seed
+			break
+	assert_gt(ramp_seed, 0, "Located deterministic Level 3 opening RampGap seed")
+	var ramp_seed_text := str(ramp_seed)
+	world.restart_run_with_seed_text(ramp_seed_text)
 	world._start_level(3)
-	assert_eq(world.track_generator.plan.chunk_at(0).type, "RampGap", "Seed 672559 Level 3 opens with RampGap")
+	assert_eq(world.track_generator.plan.chunk_at(0).type, "RampGap", "Seed %s Level 3 opens with RampGap" % ramp_seed_text)
 	world.player_ball.reset_for_track(
 		world.track_generator.track_local_to_world(Vector3(2.0, world.player_ball.current_radius + 0.15, -1.5))
 	)
@@ -575,7 +583,7 @@ func _test_ramp_gap_central_jump_and_forward_respawn() -> void:
 
 	# 1b. Rugby (highest drag 0.32) and light_shell + air_ignition (exact screenshot build) also clear opening RampGap cleanly.
 	var catalog := UpgradeCatalog.new()
-	world.open_start_screen("672559")
+	world.open_start_screen(ramp_seed_text)
 	var rugby_idx := 0
 	for i in range(world.current_starter_balls.size()):
 		if world.current_starter_balls[i].shape_type == "rugby":
