@@ -530,6 +530,13 @@ func _update_vfx_rings(delta: float) -> void:
 func _refresh_hud() -> void:
 	if hud_overlay == null:
 		return
+	if chase_camera != null and player_ball != null and get_viewport() != null and get_viewport().get_visible_rect().size.x > 1.0:
+		var ball_world := player_ball.global_position
+		if not chase_camera.is_position_behind(ball_world):
+			var center_2d := chase_camera.unproject_position(ball_world)
+			var edge_world := ball_world + chase_camera.global_transform.basis.x.normalized() * player_ball.current_radius
+			var radius_px := clampf(center_2d.distance_to(chase_camera.unproject_position(edge_world)), 24.0, 110.0)
+			hud_overlay.set_ball_screen_anchor(center_2d, radius_px)
 	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
 	var progress := clampf(BalanceConfig.START_Z - local_pos.z, 0.0, track_generator.total_length)
 	var racing := game_state == "RACING" and not player_ball.is_respawning

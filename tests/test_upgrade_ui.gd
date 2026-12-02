@@ -126,6 +126,7 @@ func run() -> void:
 		panel._card_panels[0].gui_input.emit(click)
 		assert_eq(chosen_idx[0], -1, "Left-clicking ineligible card does not emit upgrade_chosen")
 		assert_true(panel.visible, "Left-clicking ineligible card keeps draft panel open")
+		var orig_root_size := scene_tree.root.size
 		scene_tree.root.size = Vector2i(1280, 720)
 		await scene_tree.process_frame
 		await scene_tree.process_frame
@@ -148,6 +149,8 @@ func run() -> void:
 		center_release.global_position = hover_ev.position
 		scene_tree.root.push_input(center_release)
 		assert_eq(chosen_idx[0], 1, "Viewport click at card center passes through child labels/pills to card gui_input")
+		scene_tree.root.size = orig_root_size
+		await scene_tree.process_frame
 		var empty: Array[Dictionary] = []
 		panel.show_choices(5, empty, 225.0, {})
 		var continued := [false]
@@ -158,47 +161,55 @@ func run() -> void:
 	var hud := HudOverlay.new()
 	scene_tree.root.add_child(hud)
 	assert_true(hud.has_method("update_from_state"), "HUD reads actual report length")
+	assert_true(hud.has_method("set_ball_screen_anchor"), "HUD exposes set_ball_screen_anchor")
 	if hud.has_method("update_from_state"):
 		var run := RunState.new()
-		hud.call("update_from_state", run, build, {"length_m": 500.0, "speed_mps": 10.0}, 123.0, 0.0)
 		var time_bar: ProgressBar = hud.find_child("TimeBar", true, false)
 		var track_bar: ProgressBar = hud.find_child("TrackBar", true, false)
+		var track_marker: Control = hud.find_child("TrackBallMarker", true, false)
 		var left_palm: Control = hud.find_child("LeftPalm", true, false)
 		var right_palm: Control = hud.find_child("RightPalm", true, false)
-		assert_lt(left_palm.anchor_right, 0.5, "Left palm anchors to the left side")
-		assert_gt(right_palm.anchor_left, 0.5, "Right palm anchors to the right side")
-		await scene_tree.process_frame
-		assert_lt(left_palm.get_global_rect().end.x, hud.size.x * 0.5, "Left palm rect stays on the left half")
-		assert_gt(right_palm.get_global_rect().position.x, hud.size.x * 0.5, "Right palm rect stays on the right half")
+		assert_true(track_marker != null, "Right track bar includes ball position marker")
+		if hud.has_method("set_ball_screen_anchor"):
+			hud.call("set_ball_screen_anchor", Vector2(640.0, 440.0), 42.0)
 		run.time_remaining = 30.0
 		hud.call("update_from_state", run, build, {"length_m": 500.0}, 0.0, 0.0)
 		assert_approx(time_bar.value, 0.0, 0.1, "Full time leaves the time bar empty")
 		assert_approx(track_bar.value, 0.0, 0.1, "Start leaves the track bar empty")
+		var marker_start_y := track_marker.position.y if track_marker != null else 0.0
 		run.time_remaining = 15.0
+		# Negative thrust_axis (pushing ball LEFT) -> force comes from RIGHT side -> RightPalm visible!
 		hud.call("update_from_state", run, build, {"length_m": 500.0, "speed_mps": 10.0}, 123.0, -1.0)
 		assert_approx(time_bar.value, 50.0, 0.1, "Top bar shows elapsed time")
 		assert_approx(track_bar.value, 24.6, 0.1, "Right bar shows track progress")
-		assert_true(_visible_text(hud).contains("剩余 377 m"), "Small text shows remaining distance")
-		assert_true(left_palm.visible, "Left thrust shows the left palm")
-		assert_false(right_palm.visible, "Right palm stays hidden")
+		assert_true(_visible_text(hud).contains("377 m"), "Right bar compactly shows remaining meters")
+		assert_false(_visible_text(hud).contains("种子"), "In-race HUD omits seed text clutter")
+		assert_false(_visible_text(hud).contains("松手停止"), "In-race HUD omits verbose control instructions")
+		assert_true(right_palm.visible, "Pushing ball left shows right-side palm pushing leftward")
+		assert_false(left_palm.visible, "Left palm stays hidden during left-only push")
+		assert_gt(right_palm.position.x, 640.0, "RightPalm sits to the right of ball center")
+		# Positive thrust_axis (pushing ball RIGHT) -> force comes from LEFT side -> LeftPalm visible!
 		hud.call("update_from_state", run, build, {"length_m": 500.0}, 250.0, 1.0)
 		assert_approx(track_bar.value, 50.0, 0.1, "Halfway track fills halfway from the start")
-		assert_true(right_palm.visible, "Right thrust shows the right palm")
-		assert_false(left_palm.visible, "Left palm stays hidden during right-only thrust")
+		assert_true(left_palm.visible, "Pushing ball right shows left-side palm pushing rightward")
+		assert_false(right_palm.visible, "Right palm stays hidden during right-only push")
+		assert_lt(left_palm.position.x + left_palm.size.x, 640.0, "LeftPalm sits to the left of ball center")
 		hud.call("update_from_state", run, build, {"length_m": 500.0, "thrust_left": true, "thrust_right": true}, 250.0, 0.0)
 		assert_true(left_palm.visible and right_palm.visible, "Simultaneous left and right thrust displays both palms")
 		run.time_remaining = 0.0
 		hud.call("update_from_state", run, build, {"length_m": 500.0}, 500.0, 1.0)
 		assert_approx(time_bar.value, 100.0, 0.1, "Expired time fills the time bar")
 		assert_approx(track_bar.value, 100.0, 0.1, "Finish fills the track bar")
+		if track_marker != null:
+			assert_gt(marker_start_y, track_marker.position.y, "TrackBallMarker moves upward from start to finish")
 		hud.call("update_from_state", run, build, {"length_m": 500.0, "respawning": true, "thrust_left": true, "thrust_right": true}, 123.0, -1.0)
 		assert_false(left_palm.visible, "Rescue hides the left palm")
 		assert_false(right_palm.visible, "Rescue hides the right palm")
-		assert_true(_visible_text(hud).contains("377"), "Remaining distance uses real 500 minus 123")
-		assert_false(_visible_text(hud).contains("储能"), "No capacitor bar before owning it")
+		assert_true(_visible_text(hud).contains("377 m"), "Remaining distance uses real 500 minus 123")
+		assert_false(_visible_text(hud).contains(" J"), "No capacitor bar before owning it")
 		build.apply_upgrade(catalog.get_upgrade("loss_cell"))
 		hud.call("update_from_state", run, build, {"length_m": 500.0, "energy_j": 16.2, "capacity_j": 60.0}, 123.0, 0.0)
-		assert_true(_visible_text(hud).contains("16.2"), "Owned capacitor displays live stored energy")
+		assert_true(_visible_text(hud).contains("16.2 / 60 J"), "Owned capacitor displays live stored energy")
 	panel.queue_free()
 	hud.queue_free()
 	var world := GameWorld3D.new()
@@ -233,6 +244,14 @@ func run() -> void:
 	await scene_tree.process_frame
 	world.simulate_race_step(1.0 / 60.0)
 	assert_false(w_left.visible or w_right.visible, "Releasing left+right hides both HUD palms")
+	Input.parse_input_event(ev_right_down)
+	Input.flush_buffered_events()
+	await scene_tree.process_frame
+	world.simulate_race_step(1.0 / 60.0)
+	assert_true(w_left.visible and not w_right.visible, "Single KEY_RIGHT push activates LeftPalm on left side of ball")
+	Input.parse_input_event(ev_right_up)
+	Input.flush_buffered_events()
+	await scene_tree.process_frame
 	world.queue_free()
 	await scene_tree.process_frame
 

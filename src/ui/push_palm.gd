@@ -1,23 +1,64 @@
 class_name PushPalm
 extends Control
 
-var pressing := false
-var from_left := true
+var pressing := false:
+	set(value):
+		pressing = value
+		if not pressing:
+			_phase = 0.0
+		_sync_pose()
+
+var push_rightward := true:
+	set(value):
+		push_rightward = value
+		_sync_pose()
+
 var _phase := 0.0
+var _icon_rect: TextureRect = null
+
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(96, 120)
+	custom_minimum_size = Vector2(88, 88)
+	size = Vector2(88, 88)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pivot_offset = size * 0.5
+	_icon_rect = TextureRect.new()
+	_icon_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_icon_rect.texture = UiAssets.get_icon("palm_push_right")
+	_icon_rect.flip_h = not push_rightward
+	add_child(_icon_rect)
+	_sync_pose()
+
 
 func _process(delta: float) -> void:
-	_phase += delta * (4.0 if pressing else 0.0)
-	queue_redraw()
+	if pressing:
+		_phase += delta * 5.6
+	else:
+		_phase = 0.0
+	_sync_pose()
+	if _icon_rect != null and _icon_rect.texture == null:
+		queue_redraw()
+
+
+func _sync_pose() -> void:
+	if _icon_rect == null:
+		return
+	_icon_rect.flip_h = not push_rightward
+	var wave := 0.5 + 0.5 * sin(_phase * TAU) if pressing else 0.0
+	var dir := 1.0 if push_rightward else -1.0
+	_icon_rect.position = Vector2(dir * wave * 11.0, 0.0)
+	_icon_rect.pivot_offset = size * 0.5
+	_icon_rect.scale = Vector2(1.0 - wave * 0.08, 1.0 + wave * 0.06)
+	modulate = Color(1.0, 1.0, 1.0, (0.48 + wave * 0.18) if pressing else 0.0)
+
 
 func _draw() -> void:
-	var nudge := sin(_phase) * 8.0 if pressing else 0.0
-	var width := size.x if size.x > 1.0 else custom_minimum_size.x
-	var origin := Vector2(18.0 + nudge if from_left else width - 18.0 - nudge, 28.0)
-	draw_circle(origin, 28.0, Color(0.96, 0.90, 0.78, 0.38 if pressing else 0.0))
-	for finger in range(4):
-		var tip := origin + Vector2(-18.0 if from_left else 18.0, -30.0 + finger * 14.0)
-		draw_line(origin, tip, Color(0.96, 0.90, 0.78, 0.34 if pressing else 0.0), 8.0)
+	if not pressing or (_icon_rect != null and _icon_rect.texture != null):
+		return
+	var wave := 0.5 + 0.5 * sin(_phase * TAU)
+	var dir := 1.0 if push_rightward else -1.0
+	var c := size * 0.5 + Vector2(dir * wave * 8.0, 0.0)
+	draw_circle(c, 24.0, Color(0.98, 0.95, 0.88, 0.52))
