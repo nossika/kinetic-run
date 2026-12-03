@@ -327,67 +327,10 @@ func _rebuild_visual_mesh_for_shape() -> void:
 
 
 func _build_hud_ring_visuals() -> void:
-	var mint_mat := MaterialLibrary.make_silicone_soft_material(Color(0.24, 0.82, 0.58))
-	var gold_mat := MaterialLibrary.make_silicone_soft_material(Color(0.98, 0.78, 0.28))
-	var puff_mat := MaterialLibrary.make_silicone_soft_material(Color(0.99, 0.97, 0.93))
-
-	_populate_thrust_side_visuals(_left_arrow_group, -1.0, mint_mat, gold_mat, puff_mat)
-	_populate_thrust_side_visuals(_right_arrow_group, 1.0, mint_mat, gold_mat, puff_mat)
-
-
-func _populate_thrust_side_visuals(
-	group: Node3D,
-	dir_sign: float,
-	mint_mat: StandardMaterial3D,
-	gold_mat: StandardMaterial3D,
-	puff_mat: StandardMaterial3D
-) -> void:
-	var point_rot := Basis(Vector3.BACK, deg_to_rad(-90.0 * dir_sign))
-
-	# Rounded soft clay cone-droplet pointer instead of sharp PrismMesh
-	var wedge_inst := MeshInstance3D.new()
-	wedge_inst.name = "ArrowWedge"
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.035
-	cone.bottom_radius = 0.19
-	cone.height = 0.36
-	cone.radial_segments = 16
-	cone.material = mint_mat
-	RenderHelper.attach_mesh(wedge_inst, cone)
-	wedge_inst.transform = Transform3D(point_rot, Vector3(dir_sign * 0.96, 0.14, 0.0))
-	group.add_child(wedge_inst)
-
-	var stem_inst := MeshInstance3D.new()
-	stem_inst.name = "ArrowStem"
-	var stem_cap := CapsuleMesh.new()
-	stem_cap.radius = 0.075
-	stem_cap.height = 0.26
-	stem_cap.radial_segments = 12
-	stem_cap.material = gold_mat
-	RenderHelper.attach_mesh(stem_inst, stem_cap)
-	stem_inst.transform = Transform3D(point_rot, Vector3(dir_sign * 0.74, 0.14, 0.0))
-	group.add_child(stem_inst)
-
-	# Soft fluffy cotton cloud puffs instead of sharp rectangular jet boxes
-	var puff_offsets: Array[Vector3] = [
-		Vector3(-dir_sign * 0.82, 0.14, 0.0),
-		Vector3(-dir_sign * 0.98, 0.16, -0.17),
-		Vector3(-dir_sign * 0.94, 0.12, 0.17),
-	]
-	var puff_radii: Array[float] = [0.115, 0.088, 0.082]
-	for idx in range(3):
-		var puff_inst := MeshInstance3D.new()
-		puff_inst.name = "JetPuff%d" % idx
-		puff_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var puff_sphere := SphereMesh.new()
-		puff_sphere.radius = puff_radii[idx]
-		puff_sphere.height = puff_radii[idx] * 1.85
-		puff_sphere.radial_segments = 14
-		puff_sphere.rings = 8
-		puff_sphere.material = puff_mat
-		RenderHelper.attach_mesh(puff_inst, puff_sphere)
-		puff_inst.position = puff_offsets[idx]
-		group.add_child(puff_inst)
+	# Screen-space palms are the only thrust cue. Keep the groups so older
+	# callers can hide them, but do not build the clay arrows.
+	_left_arrow_group.visible = false
+	_right_arrow_group.visible = false
 
 
 func _update_hud_ring_transform() -> void:
@@ -404,20 +347,15 @@ func _update_hud_ring_transform() -> void:
 		_hud_ring_root.transform = Transform3D(target_basis, Vector3.ZERO)
 
 
-func _update_hud_ring_indicators(thrust_axis: float) -> void:
+func _update_hud_ring_indicators(_thrust_axis: float) -> void:
 	_update_hud_ring_transform()
 	if _hud_ring_root == null:
 		return
 	_hud_ring_root.visible = not is_respawning
-	if is_respawning or absf(thrust_axis) <= 0.05:
+	if _left_arrow_group != null:
 		_left_arrow_group.visible = false
+	if _right_arrow_group != null:
 		_right_arrow_group.visible = false
-	elif thrust_axis < -0.05:
-		_left_arrow_group.visible = true
-		_right_arrow_group.visible = false
-	else:
-		_left_arrow_group.visible = false
-		_right_arrow_group.visible = true
 
 
 func clear_thrust_indicators() -> void:
@@ -519,7 +457,13 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_obstacle_bounce_cooldown = 0.0
 	_pending_contact_events.clear()
 	_last_step_physics_frame = -1
-	freeze = false
+	_paused_freeze = false
+	_paused_linear_vel = Vector3.ZERO
+	_paused_angular_vel = Vector3.ZERO
+	_paused_pre_step_vel = Vector3.ZERO
+	# Write the restart transform while the body is frozen. Unfreezing first lets
+	# the physics server restore the transform captured at the pause point.
+	freeze = true
 	_set_ball_world_pos(start_pos)
 	if is_inside_tree():
 		global_basis = _get_track_basis()
@@ -533,6 +477,16 @@ func reset_for_track(start_pos: Vector3) -> void:
 	linear_velocity = fwd_dir * 4.5
 	angular_velocity = Vector3.ZERO
 	_saved_velocity_pre_step = linear_velocity
+	if is_inside_tree():
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, linear_velocity)
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	freeze = false
+	if is_inside_tree():
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, linear_velocity)
+		PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+		reset_physics_interpolation()
 	_update_hud_ring_indicators(0.0)
 
 

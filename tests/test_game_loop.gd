@@ -9,6 +9,7 @@ func run() -> void:
 	await _test_vertical_gravity_zero_roll_and_slope_stability()
 	await _test_deterministic_seed_across_levels_and_legendary_exclusion()
 	await _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions()
+	await _test_pause_holds_the_level()
 	await _test_ramp_gap_central_jump_and_forward_respawn()
 
 
@@ -148,10 +149,27 @@ func _test_finish_draft_next_level_and_timeout_restart() -> void:
 	assert_true(world.run_state.owned_upgrade_ids.has(picked_id), "Selected upgrade recorded in RunState")
 	assert_lt(world.track_generator.finish_z, level1_finish_z, "Level 2 finish_z is substantially further than Level 1")
 
-	# Simulate timeout -> enters GAME_OVER
+	# Simulate timeout -> enters GAME_OVER, then retry restores this level's start
+	var failed_level: int = world.run_state.current_level
+	var failed_seed: String = world.run_state.seed_text
+	var failed_upgrades: Array = world.run_state.owned_upgrade_ids.duplicate()
+	world.run_state.record_smash(3)
 	world.simulate_race_step(35.0)
 	assert_eq(world.game_state, "GAME_OVER", "Expiring timer enters GAME_OVER state")
 	assert_false(world.hud_overlay.visible, "HudOverlay hides during GAME_OVER")
+	assert_true(world.summary_panel.has_signal("retry_level_requested"), "Failure summary can retry the current level")
+	assert_false(world.summary_panel.has_signal("restart_same_seed_requested"), "Same-seed ball reselect is gone")
+	world.summary_panel.emit_signal("retry_level_requested")
+	assert_eq(world.game_state, "RACING", "Retry returns to racing")
+	assert_true(world.hud_overlay.visible, "HudOverlay returns for the retried level")
+	assert_false(world.summary_panel.visible, "Summary closes when retrying the level")
+	assert_eq(world.run_state.current_level, failed_level, "Retry stays on the failed level")
+	assert_eq(world.run_state.seed_text, failed_seed, "Retry keeps the same track seed")
+	assert_eq(world.run_state.owned_upgrade_ids, failed_upgrades, "Retry keeps the build from level start")
+	assert_approx(world.run_state.time_remaining, 30.0, 0.05, "Retry restores the 30s timer")
+	assert_eq(world.run_state.total_smashed, 0, "Retry drops smashes earned during the failed attempt")
+	var retry_local: Vector3 = world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_lt(absf(BalanceConfig.START_Z - retry_local.z), 3.0, "Retry places the ball back at the level start")
 
 	# Restart run -> resets back to Level 1 with clean upgrades
 	world.restart_run(777)
@@ -465,7 +483,8 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 		world.hud_overlay.has_method("open_seed_dialog"),
 		"HudOverlay no longer exposes mid-run open_seed_dialog"
 	)
-	assert_true(world.summary_panel.has_signal("restart_same_seed_requested"), "RunSummaryPanel defines signal restart_same_seed_requested")
+	assert_true(world.summary_panel.has_signal("retry_level_requested"), "RunSummaryPanel can retry the failed level")
+	assert_false(world.summary_panel.has_signal("restart_same_seed_requested"), "RunSummaryPanel no longer offers same-seed reselect")
 
 	world.set_start_screen_seed_text("RING_AND_SUMMARY_88")
 	world.select_starter_ball(0)
@@ -512,23 +531,95 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	world._on_barrel_detonated(blast_ctx, barrel_debris)
 	assert_gt(world.chase_camera._shake_trauma, 0.25, "Nearby barrel detonation (10.5m) adds distance-attenuated camera shake")
 
-	# 3. RunSummaryPanel returns to START_SCREEN (both same-seed and fresh random seed)
+	# 3. Failure summary retries the level, and the remaining button still opens a fresh start screen
 	world.simulate_race_step(35.0)
 	assert_eq(world.game_state, "GAME_OVER", "Timeout enters GAME_OVER")
-	world.summary_panel.emit_signal("restart_same_seed_requested")
-	assert_eq(world.game_state, "START_SCREEN", "restart_same_seed_requested returns to START_SCREEN")
-	assert_eq(world.run_state.seed_text, "RING_AND_SUMMARY_88", "restart_same_seed_requested preserves previous seed_text on START_SCREEN")
-	assert_true(world.start_screen_panel.visible, "StartScreenPanel becomes visible for ball re-selection")
-
-	world.select_starter_ball(0)
+	var continue_btn := world.summary_panel.find_child("ContinueButton", true, false) as Button
+	assert_true(continue_btn != null and not continue_btn.visible, "Failure summary hides the continue button")
+	var summary_text := ""
+	for child in world.summary_panel.find_children("*", "Button", true, false):
+		summary_text += child.text
+	assert_true(summary_text.contains("重新挑战本关"), "Summary offers a current-level retry")
+	assert_false(summary_text.contains("同种子"), "Summary no longer offers same-seed reselect")
+	world.summary_panel.emit_signal("retry_level_requested")
+	assert_eq(world.game_state, "RACING", "retry_level_requested resumes the failed level")
+	assert_eq(world.run_state.seed_text, "RING_AND_SUMMARY_88", "Level retry keeps the current seed")
+	assert_approx(world.run_state.time_remaining, 30.0, 0.05, "Level retry restores a full timer")
 	world.simulate_race_step(35.0)
-	assert_eq(world.game_state, "GAME_OVER", "Second timeout enters GAME_OVER")
+	assert_eq(world.game_state, "GAME_OVER", "Retried level can still time out")
 	world.summary_panel.emit_signal("restart_requested")
 	assert_eq(world.game_state, "START_SCREEN", "restart_requested returns to START_SCREEN with fresh random seed")
 	assert_true(world.run_state.seed_text != "RING_AND_SUMMARY_88", "Fresh restart rolls a new random seed")
 
 	world.queue_free()
 	await scene_tree.process_frame
+
+
+func _test_pause_holds_the_level() -> void:
+	var main_packed: PackedScene = load("res://scenes/main.tscn")
+	if main_packed == null:
+		return
+	var world = main_packed.instantiate()
+	scene_tree.root.add_child(world)
+	await scene_tree.physics_frame
+	world.set_start_screen_seed_text("PAUSE_LEVEL_9")
+	world.select_starter_ball(0)
+	await scene_tree.physics_frame
+
+	var pause_btn := world.hud_overlay.find_child("PauseButton", true, false) as Button
+	assert_true(pause_btn != null and pause_btn.visible, "Racing HUD shows a top-left pause button")
+	world.run_state.time_remaining = 21.5
+	world.run_state.record_smash(2)
+	var held_pos: Vector3 = world.player_ball.global_position
+	pause_btn.pressed.emit()
+	assert_eq(world.game_state, "PAUSED", "Pause button opens the pause screen")
+	assert_false(world.hud_overlay.visible, "HUD hides behind the pause card")
+	assert_true(world.summary_panel.visible, "Pause reuses the summary card")
+	assert_eq(world.summary_panel._title_label.text, "暂停", "Pause card titles the break")
+	var continue_btn := world.summary_panel.find_child("ContinueButton", true, false) as Button
+	assert_true(continue_btn != null and continue_btn.visible, "Pause card shows a continue button")
+	assert_true(continue_btn.text.contains("继续游戏"), "Continue button is labeled for resuming the run")
+	world.simulate_race_step(5.0)
+	await scene_tree.physics_frame
+	assert_approx(world.run_state.time_remaining, 21.5, 0.01, "Pause freezes the round timer")
+	assert_approx(world.player_ball.global_position.distance_to(held_pos), 0.0, 0.05, "Pause holds the ball in place")
+	assert_eq(world.run_state.total_smashed, 2, "Pause keeps smashes earned so far")
+
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	world.summary_panel._unhandled_input(esc)
+	assert_eq(world.game_state, "RACING", "Esc resumes the paused level")
+	assert_true(world.hud_overlay.visible, "HUD returns after resume")
+	assert_false(world.summary_panel.visible, "Pause card closes on resume")
+	assert_approx(world.run_state.time_remaining, 21.5, 0.01, "Resume keeps the remaining time")
+
+	var far_pos: Vector3 = world.track_generator.track_local_to_world(Vector3(1.4, 1.2, -36.0))
+	world.player_ball.global_position = far_pos
+	world.player_ball.linear_velocity = -world.track_generator.get_track_root().global_transform.basis.z.normalized() * 8.0
+	await scene_tree.physics_frame
+	var paused_at: Vector3 = world.player_ball.global_position
+	world._unhandled_input(esc)
+	assert_eq(world.game_state, "PAUSED", "Esc also opens pause during a level")
+	var retry_btn := world.summary_panel.find_child("RetryLevelButton", true, false) as Button
+	retry_btn.pressed.emit()
+	assert_eq(world.game_state, "RACING", "Retry from pause restarts the current level")
+	assert_eq(world.run_state.current_level, 1, "Pause retry stays on this level")
+	assert_eq(world.run_state.total_smashed, 0, "Pause retry restores the level-start smash count")
+	assert_approx(world.run_state.time_remaining, 30.0, 0.05, "Pause retry restores a full timer")
+	assert_false(world.summary_panel.visible, "Retry closes the pause card")
+	var restarted_local: Vector3 = world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_lt(absf(BalanceConfig.START_Z - restarted_local.z), 3.0, "Pause retry places the ball at the level start")
+	assert_gt(world.player_ball.global_position.distance_to(paused_at), 20.0, "Pause retry leaves the pause position")
+	assert_lt(world.chase_camera.global_position.distance_to(world.player_ball.global_position), 20.0, "Pause retry snaps the camera back to the ball")
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	var after_local: Vector3 = world.track_generator.world_to_track_local(world.player_ball.global_position)
+	assert_lt(absf(BalanceConfig.START_Z - after_local.z), 4.0, "Pause retry stays at the level start after physics steps")
+
+	world.queue_free()
+	await scene_tree.process_frame
+
 
 func _test_run_report_reset() -> void:
 	var world := GameWorld3D.new()

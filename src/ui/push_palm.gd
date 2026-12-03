@@ -45,7 +45,7 @@ func _process(delta: float) -> void:
 
 func _sync_pose() -> void:
 	var wave := 0.5 + 0.5 * sin(_phase * TAU) if pressing else 0.0
-	modulate = Color(1.0, 1.0, 1.0, (0.48 + wave * 0.18) if pressing else 0.0)
+	modulate = Color(1.0, 1.0, 1.0, (0.78 + wave * 0.12) if pressing else 0.0)
 	if _icon_rect != null:
 		_icon_rect.flip_h = not push_rightward
 		var dir := 1.0 if push_rightward else -1.0
@@ -62,4 +62,4 @@ func _draw() -> void:
 	var wave := 0.5 + 0.5 * sin(_phase * TAU)
 	var dir := 1.0 if push_rightward else -1.0
 	var c := size * 0.5 + Vector2(dir * wave * 8.0, 0.0)
-	draw_circle(c, 24.0, Color(0.98, 0.95, 0.88, 0.52))
+	draw_circle(c, 24.0, Color(0.98, 0.95, 0.88, 0.82))

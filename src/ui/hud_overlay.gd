@@ -1,6 +1,8 @@
 class_name HudOverlay
 extends Control
 
+signal pause_requested
+
 var _timer_label: Label = null
 var _level_label: Label = null
 var _speed_label: Label = null
@@ -237,6 +239,7 @@ func _build_layout() -> void:
 
 	_build_track_panel()
 	_build_palms()
+	_build_pause_button()
 
 
 func _build_track_panel() -> void:
@@ -324,6 +327,24 @@ func _build_track_panel() -> void:
 	_remaining_label.text = "0 m"
 	track_vbox.add_child(_remaining_label)
 	_update_track_marker()
+
+
+func _build_pause_button() -> void:
+	var pause_btn := Button.new()
+	pause_btn.name = "PauseButton"
+	pause_btn.text = "暂停"
+	pause_btn.focus_mode = Control.FOCUS_NONE
+	pause_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	pause_btn.anchor_left = 0.0
+	pause_btn.anchor_top = 0.0
+	pause_btn.anchor_right = 0.0
+	pause_btn.anchor_bottom = 0.0
+	pause_btn.offset_left = 18.0
+	pause_btn.offset_top = 14.0
+	pause_btn.offset_right = 106.0
+	pause_btn.offset_bottom = 56.0
+	pause_btn.pressed.connect(func() -> void: pause_requested.emit())
+	add_child(pause_btn)
 
 
 func _build_palms() -> void:

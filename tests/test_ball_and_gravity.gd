@@ -105,8 +105,8 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	assert_true(ball._hud_ring_root != null, "PlayerBall3D builds non-rotating _hud_ring_root")
 	if ball._hud_ring_root != null:
 		assert_gt(ball._hud_ring_root.global_basis.y.dot(Vector3.UP), 0.99, "HUD ring stays upright despite ball spin")
-		assert_true(ball._right_arrow_group.visible, "Right thrust illuminates right arrow indicator")
-		assert_false(ball._left_arrow_group.visible, "Right thrust keeps left arrow hidden")
+		assert_false(ball._right_arrow_group.visible, "Right thrust no longer shows a 3D arrow")
+		assert_false(ball._left_arrow_group.visible, "Right thrust keeps the left 3D arrow hidden")
 
 	await scene_tree.physics_frame
 	assert_gt(ball.linear_velocity.x, 0.15, "Holding right thrust accelerates ball along +X")
@@ -120,11 +120,11 @@ func _test_player_ball_stats_thrust_hud_and_sloped_respawn() -> void:
 	await scene_tree.physics_frame
 	assert_lt(absf(ball.linear_velocity.x), 0.02, "Zero thrust_axis applies no lateral acceleration")
 
-	# Left thrust shows left arrow indicator; clear_thrust_indicators() + set_paused() encapsulate state cleanly
+	# Left thrust stays arrow-free; clear_thrust_indicators() + set_paused() encapsulate state cleanly
 	ball.step_ball(1.0 / 60.0, -1.0, -20.0)
 	if ball._hud_ring_root != null:
-		assert_true(ball._left_arrow_group.visible, "Left thrust illuminates left arrow indicator")
-		assert_false(ball._right_arrow_group.visible, "Left thrust keeps right arrow hidden")
+		assert_false(ball._left_arrow_group.visible, "Left thrust no longer shows a 3D arrow")
+		assert_false(ball._right_arrow_group.visible, "Left thrust keeps the right 3D arrow hidden")
 	ball.clear_thrust_indicators()
 	if ball._hud_ring_root != null:
 		assert_false(ball._left_arrow_group.visible, "clear_thrust_indicators() hides left arrow")

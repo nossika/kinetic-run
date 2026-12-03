@@ -25,6 +25,10 @@ var _finish_pending: bool = false
 var _previous_local_pos := Vector3.ZERO
 var _thrust_left_active: bool = false
 var _thrust_right_active: bool = false
+var _level_start_peak_speed := 0.0
+var _level_start_peak_energy := 0.0
+var _level_start_smashes := 0
+var _level_start_history := 0
 
 var _vfx_rings: Array[Dictionary] = []
 
@@ -142,6 +146,7 @@ func _setup_ui_layer() -> void:
 	add_child(canvas)
 
 	hud_overlay = HudOverlay.new()
+	hud_overlay.pause_requested.connect(request_pause)
 	canvas.add_child(hud_overlay)
 
 	start_screen_panel = StartScreenPanel.new()
@@ -157,7 +162,8 @@ func _setup_ui_layer() -> void:
 
 	summary_panel = RunSummaryPanel.new()
 	summary_panel.restart_requested.connect(func() -> void: open_start_screen(""))
-	summary_panel.restart_same_seed_requested.connect(func() -> void: open_start_screen(run_state.seed_text))
+	summary_panel.retry_level_requested.connect(retry_current_level)
+	summary_panel.continue_requested.connect(resume_from_pause)
 	canvas.add_child(summary_panel)
 
 
@@ -265,8 +271,48 @@ func restart_run_with_seed_text(raw_text: String) -> void:
 	_start_level(1)
 
 
-func restart_same_seed() -> void:
-	open_start_screen(run_state.seed_text)
+func request_pause() -> void:
+	if game_state != "RACING" or summary_panel == null:
+		return
+	_set_world_simulation_active(false)
+	game_state = "PAUSED"
+	thrust_controller.reset()
+	_thrust_left_active = false
+	_thrust_right_active = false
+	player_ball.clear_thrust_indicators()
+	player_ball.set_paused(true)
+	if hud_overlay != null:
+		hud_overlay.update_thrust_indicators(0.0)
+		hud_overlay.visible = false
+	var local_pos := track_generator.world_to_track_local(player_ball.global_position)
+	var progress := clampf(BalanceConfig.START_Z - local_pos.z, 0.0, track_generator.total_length)
+	summary_panel.show_pause(run_state, synergy_bus.build, telemetry.current, telemetry.history, progress)
+
+
+func resume_from_pause() -> void:
+	if game_state != "PAUSED":
+		return
+	if summary_panel != null:
+		summary_panel.visible = false
+	_set_world_simulation_active(true)
+	player_ball.set_paused(false)
+	game_state = "RACING"
+	if hud_overlay != null:
+		hud_overlay.visible = true
+	_refresh_hud()
+
+
+func retry_current_level() -> void:
+	if game_state != "GAME_OVER" and game_state != "PAUSED":
+		return
+	if summary_panel != null:
+		summary_panel.visible = false
+	run_state.peak_speed_kmh = _level_start_peak_speed
+	run_state.max_kinetic_energy = _level_start_peak_energy
+	run_state.total_smashed = _level_start_smashes
+	while telemetry.history.size() > _level_start_history:
+		telemetry.history.pop_back()
+	_start_level(run_state.current_level)
 
 
 func _set_world_simulation_active(active: bool) -> void:
@@ -301,7 +347,23 @@ func _start_level(level: int) -> void:
 	game_state = "RACING"
 	if hud_overlay != null:
 		hud_overlay.visible = true
+	_remember_level_start()
 	_refresh_hud()
+
+
+func _remember_level_start() -> void:
+	_level_start_peak_speed = run_state.peak_speed_kmh
+	_level_start_peak_energy = run_state.max_kinetic_energy
+	_level_start_smashes = run_state.total_smashed
+	_level_start_history = telemetry.history.size()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if game_state != "RACING":
+		return
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE:
+		request_pause()
+		get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
