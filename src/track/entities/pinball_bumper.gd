@@ -47,30 +47,6 @@ func _ready() -> void:
 	RenderHelper.attach_mesh(_cushion_ring, ring_mesh)
 	_cushion_ring.position = Vector3(0.0, 0.10, 0.0)
 	add_child(_cushion_ring)
-	call_deferred("_bind_ball_contact_fallback")
-
-
-func _bind_ball_contact_fallback() -> void:
-	if not is_inside_tree():
-		return
-	var p := get_parent()
-	while p != null:
-		for ch in p.get_children():
-			if ch is PlayerBall3D:
-				var ball := ch as PlayerBall3D
-				var cb := Callable(self, "_on_ball_body_entered").bind(ball)
-				if not ball.body_entered.is_connected(cb):
-					ball.body_entered.connect(cb)
-				return
-		if p.get_parent() == get_tree().root:
-			break
-		p = p.get_parent()
-
-
-func _on_ball_body_entered(collided_body: Node, ball: PlayerBall3D) -> void:
-	if collided_body != self or ball == null or ball.is_respawning:
-		return
-	interact_with_ball(ball)
 
 
 func _physics_process(delta: float) -> void:
@@ -81,24 +57,19 @@ func _physics_process(delta: float) -> void:
 		_cushion_ring.scale = Vector3(1.0 + expand, 1.0 - expand * 0.4, 1.0 + expand)
 
 
-func trigger_bumper_bounce(ball: PlayerBall3D, contact_normal: Vector3) -> void:
+func trigger_bumper_bounce(ball: PlayerBall3D, contact_normal: Vector3, contact: PhysicsEventContext = null) -> void:
 	if ball == null or ball.is_respawning or _cooldown > 0.0:
+		return
+	if contact != null:
+		if not PhysicsEventGate.has_player_owner(contact) or contact.owner.get_ref() != ball \
+			or not contact.contact_snapshot_valid or contact.source_node == null or contact.source_node.get_ref() != self:
+			return
+	# Explicit scripted callers still need active motion toward the contact.
+	elif not ball.has_active_approach(contact_normal):
 		return
 	_cooldown = BUMPER_COOLDOWN
 	_ring_pulse = 1.0
 	var self_pos := global_position if is_inside_tree() else position
-	var ball_pos := ball.global_position if ball.is_inside_tree() else ball.position
-	var horiz_n := Vector3(contact_normal.x, 0.0, contact_normal.z)
-	if horiz_n.length_squared() < 0.0001:
-		var diff := ball_pos - self_pos
-		diff.y = 0.0
-		horiz_n = diff.normalized() if diff.length_squared() > 0.0001 else Vector3.RIGHT
-	else:
-		horiz_n = horiz_n.normalized()
-	var radial_diff := Vector3(ball_pos.x - self_pos.x, 0.0, ball_pos.z - self_pos.z)
-	if radial_diff.length_squared() > 0.001 and horiz_n.dot(radial_diff) < 0.0:
-		horiz_n = -horiz_n
-
 	ball.notify_external_boost(BUMPER_IMPULSE_PER_KG * ball.mass, self_pos, PhysicsEventGate.stable_id(self), "bumper")
 
 

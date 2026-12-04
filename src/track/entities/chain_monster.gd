@@ -232,7 +232,10 @@ func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
 	var radial := offset - up * offset.dot(up)
 	var direction := (radial.normalized() + up * 0.42).normalized()
 	var available_dv := maxf(0.0, BalanceConfig.MAX_DEBRIS_SPEED - linear_velocity.length() - _queued_shockwave_dv)
-	var impulse := minf(force * 0.85 * falloff, available_dv * mass)
+	var requested := force * 0.85 * falloff
+	var impulse := minf(requested, available_dv * mass)
+	if requested > impulse + 0.000001:
+		set_meta("debris_speed_clips", int(get_meta("debris_speed_clips", 0)) + 1)
 	if impulse <= 0.0:
 		return
 	var ctx := event.copy_context()

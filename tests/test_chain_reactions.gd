@@ -36,6 +36,12 @@ func run() -> void:
 	await test_airborne_contact_provenance(true, true)
 	await test_airborne_contact_provenance(false)
 	await test_airborne_contact_provenance(false, true)
+	await test_bumper_provenance(true)
+	await test_bumper_provenance(false)
+	await test_platform_exit_provenance(true)
+	await test_platform_exit_provenance(false)
+	await test_passive_approach_components()
+	await test_monster_wave_speed_clip()
 	await test_landing_provenance(true)
 	await test_landing_provenance(false)
 	await test_passive_rail_rebound_does_not_claim_crate()
@@ -975,6 +981,160 @@ func test_airborne_contact_provenance(passive: bool, use_crate: bool = false) ->
 			0 if passive else 1, "Only a normal flight grants one %s impulse" % source)
 	if passive:
 		assert_false(receipts.any(func(receipt): return receipt.applied_delta_v > 0.0), "Passive flight earns no scripted propulsion")
+	await _clean_up(world)
+
+
+func test_bumper_provenance(passive: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.track_reference = null
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin)
+	var bumper := TrackEntityFactory.create_pinball_bumper(Vector3.ZERO)
+	world.track_generator._spawn_entity(bumper)
+	bumper.global_position = origin + Vector3.RIGHT * 3.2
+	var driver := _spawn_review_barrel(world, origin + Vector3.LEFT * 1.55)
+	var contacts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node.get_ref() == bumper:
+			contacts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	if passive:
+		var environmental := PhysicsEventContext.new()
+		environmental.clear_player_ownership()
+		driver.apply_burst_push(environmental, Vector3.RIGHT * 30.0)
+	else:
+		ball.linear_velocity = Vector3.RIGHT * 12.0
+	for _frame in range(24):
+		await scene_tree.physics_frame
+		if not contacts.is_empty():
+			break
+	assert_gt(contacts.size(), 0, "Jolt samples a real bumper contact")
+	if not contacts.is_empty():
+		assert_gt(contacts[0].pre_velocity.x - contacts[0].post_velocity.x, 3.0, "The bumper retains its physical collision response")
+		assert_eq(PhysicsEventGate.has_player_owner(contacts[0]), not passive, "Only the active contact carries a player root")
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "bumper" and receipt.applied_delta_v > 0.0).size(),
+		0 if passive else 1, "Only an active ball receives the bumper's scripted boost")
+	await _clean_up(world)
+
+
+func test_platform_exit_provenance(passive: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.track_reference = null
+	ball.safe_flight_provider = func(): return true
+	ball.synergy_bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	var at := Vector3(30, 24, 0)
+	_static_box(world, at - Vector3.UP * 0.25, Vector3(2, 0.5, 6))
+	_place_ball(ball, at + Vector3.UP * (ball.current_radius + 0.02))
+	ball.physics_material_override.bounce = 0.0
+	var receipts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+	assert_false(ball.is_airborne(), "The ball begins supported on the high platform")
+	if passive:
+		var gust := WindZone.new()
+		gust.wind_force_newtons = 8.0 * ball.mass * 60.0 / pow(ball.current_radius / StatSheet.BASE_RADIUS, 1.5)
+		gust._apply_wind_to_ball(ball, Vector3.RIGHT, 1.0 / 60.0)
+		gust.free()
+	else:
+		ball.linear_velocity = Vector3.RIGHT * 8.0
+	for _frame in range(70):
+		await scene_tree.physics_frame
+		if ball.event_gate.air_time > BalanceConfig.AIR_IGNITION_DELAY + 0.05:
+			break
+	assert_gt(ball.global_position.x - at.x, 2.0, "The ball physically leaves the deck laterally")
+	assert_lt(ball.global_position.y, at.y - 2.0, "The ball falls after leaving the deck")
+	assert_gt(ball.event_gate.air_time, BalanceConfig.AIR_IGNITION_DELAY, "The airborne interval exceeds the ignition threshold")
+	var barrel := _spawn_review_barrel(world, ball.global_position + Vector3.DOWN * 2.1 + ball.linear_velocity.slide(Vector3.UP) * 0.06)
+	var blasts: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_eq(blasts.size(), 1, "The falling ball physically clears the barrel")
+	if not blasts.is_empty():
+		assert_eq(PhysicsEventGate.has_player_owner(blasts[0]), not passive, "Only an active platform exit can own the barrel impact")
+	for source in ["air_ignition", "barrel"]:
+		assert_eq(receipts.filter(func(receipt): return receipt.source_id == source and receipt.applied_delta_v > 0.0).size(),
+			0 if passive else 1, "Only active platform departure receives %s" % source)
+	await _clean_up(world)
+
+
+func test_passive_approach_components() -> void:
+	assert_approx(PhysicsEventGate.passive_contact_approach(Vector3.RIGHT * 0.6, Vector3.LEFT * 0.6, Vector3.LEFT),
+		0.0, 0.0001, "Opposing impulses cancel rather than qualifying as forward passive approach")
+	assert_lt(PhysicsEventGate.passive_contact_approach(Vector3.RIGHT * 1.2, Vector3.LEFT * 0.6, Vector3.LEFT),
+		PhysicsEventGate.MIN_INCOMING_SPEED, "A counter-impulse can bring the effective approach below threshold")
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin)
+	ball.mass = 10.0
+	var driver := _spawn_review_barrel(world, origin + Vector3.LEFT * (ball.current_radius + 0.515))
+	driver.mass = 12.0
+	var crate := TrackEntityFactory.create_crate(Vector3.ZERO)
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = origin + Vector3.RIGHT * (ball.current_radius + 0.504)
+	crate.gravity_scale = 0.0
+	crate.linear_damp = 0.0
+	driver.add_collision_exception_with(crate)
+	crate.add_collision_exception_with(driver)
+	var driver_hits: Array[PhysicsEventContext] = []
+	var crate_hits: Array[PhysicsEventContext] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node.get_ref() == driver:
+			driver_hits.append(ctx)
+		if ctx.contact_snapshot_valid and ctx.source_node.get_ref() == crate:
+			crate_hits.append(ctx))
+	await scene_tree.physics_frame
+	var old := ball.make_event_context()
+	old.root_event_id = "fixture:before-passive-components"
+	ball.claim_entity_motion(crate, old)
+	ball.apply_passive_force(Vector3.RIGHT * (0.65 * ball.mass * 60.0), 1.0 / 60.0)
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	driver.apply_burst_push(environmental, Vector3.RIGHT * (1.72 * driver.mass))
+	for _frame in range(10):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not driver_hits.is_empty() and not crate_hits.is_empty():
+			break
+	assert_gt(driver_hits.size(), 0, "Jolt samples the additional passive hit")
+	assert_gt(crate_hits.size(), 0, "Jolt samples the ball displacing the old rooted crate")
+	if not driver_hits.is_empty() and not crate_hits.is_empty():
+		assert_eq(driver_hits[0].physics_tick, crate_hits[0].physics_tick, "The supplemental hit arrives during the crate contact")
+		assert_true(crate_hits[0].pre_velocity.x > 0.4 and crate_hits[0].pre_velocity.x < 1.0, "The old approach is individually below threshold (%s)" % crate_hits[0].pre_velocity.x)
+		var added := driver_hits[0].target_delta_v * driver.mass / ball.mass
+		assert_true(added > 0.4 and added < 1.0 and added + crate_hits[0].pre_velocity.x >= 1.0, "The new contribution is individually small but their sum qualifies (%s)" % added)
+	assert_true(PhysicsEventGate.motion_context(crate) == null, "Aligned split passive momentum supersedes old ownership")
+	await _clean_up(world)
+
+
+func test_monster_wave_speed_clip() -> void:
+	var world := _make_world()
+	var center := Vector3(30, 12, 0)
+	var monster := _spawn_burst(world, center)
+	monster.gravity_scale = 0.0
+	var ctx := PhysicsEventContext.new()
+	ctx.clear_player_ownership()
+	ctx.world_pos = center + Vector3.LEFT
+	ctx.wave_radius = 4.0
+	await scene_tree.physics_frame
+	monster.apply_shockwave(ctx, 200.0)
+	monster.apply_shockwave(ctx, 200.0)
+	assert_eq(int(monster.get_meta("debris_speed_clips", 0)), 2, "Both clipped monster-wave requests increment diagnostics")
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	assert_true(monster.is_dislodged, "The clipped wave still physically dislodges the monster")
+	assert_gt(monster.linear_velocity.length(), 20.0, "The speed cap preserves clearing impulse")
+	assert_lt(monster.linear_velocity.length(), BalanceConfig.MAX_DEBRIS_SPEED + 0.1, "Jolt sees capped monster debris speed")
 	await _clean_up(world)
 
 

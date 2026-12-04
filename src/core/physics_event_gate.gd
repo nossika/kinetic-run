@@ -182,6 +182,9 @@ static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vect
 	return ctx.contact_snapshot_valid and impulse_on_player.length_squared() > 0.000001 \
 		and -player_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
 
+static func passive_contact_approach(carried: Vector3, relayed: Vector3, normal: Vector3) -> float:
+	return -(carried + relayed).dot(normal)
+
 static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3,
 		passive_approach: float = 0.0, previous_target_velocity: Variant = null) -> void:
 	# A zero-reported relay can revoke stale motion, but cannot trigger a native impact.
