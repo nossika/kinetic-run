@@ -7,6 +7,10 @@ const EXIT_Z := -26.0
 const TIMEOUT_S := 8.0
 const START_Z := 0.0
 const DECK_HALF_WIDTH := 5.5
+const LAYOUT_VERSION := "encounter-v1-slime-bypass"
+const MEASUREMENT_VERSION := "parked-launch-burst-id-v2"
+
+enum StartPhase { PARKED, LAUNCH, RUNNING }
 
 var manual_input := false
 var entry_offset := 0.0
@@ -27,9 +31,11 @@ var _elapsed := 0.0
 var _previous_position: Vector3
 var _previous_forward_speed := 0.0
 var _axis := 0.0
+var _start_phase := StartPhase.PARKED
+var _timed_steps := 0
 var _timeline: Array[Dictionary] = []
-var _derived: Dictionary = {}
-var _burst_roots: Dictionary = {}
+var _burst_sequence := 0
+var _processed_bursts: Dictionary = {}
 
 
 func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Array[String], entry_speed: float) -> void:
@@ -43,13 +49,16 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	_thrust.reset()
 	_elapsed = 0.0
 	_axis = 0.0
+	_start_phase = StartPhase.PARKED
+	_timed_steps = 0
 	_timeline = []
-	_derived.clear()
-	_burst_roots.clear()
+	_burst_sequence = 0
+	_processed_bursts.clear()
 	_entities.clear()
 	telemetry.reset_run()
 	telemetry.begin_level(1, absf(EXIT_Z - START_Z))
 	_result = {"case_id": case_id, "seed": seed_value, "shape": shape, "build_ids": build_ids.duplicate(),
+		"layout_version": LAYOUT_VERSION, "measurement_version": MEASUREMENT_VERSION,
 		"entry_speed": entry_speed, "entry_offset": entry_offset, "input": "manual" if manual_input else "single_side_thrust",
 		"completed": false, "elapsed_s": 0.0, "exit_speed": null, "falls": 0, "unique_chain_targets": 0,
 		"chain_target_ids": [], "status": "running"}
@@ -89,9 +98,12 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	_thrust.apply_vertical_gravity_to_space(get_world_3d().space)
 	var entry := Vector3(entry_offset, bus.stats.get_stat("radius") + 0.015, START_Z)
 	player_ball.reset_for_track(_track.to_global(entry))
-	player_ball.linear_velocity = -_track.global_basis.z * entry_speed
-	player_ball.angular_velocity = -_track.global_basis.x * (entry_speed / player_ball.current_radius)
-	player_ball._saved_velocity_pre_step = player_ball.linear_velocity
+	player_ball.freeze = true
+	player_ball.linear_velocity = Vector3.ZERO
+	for entity in _entities:
+		if entity is RigidBody3D:
+			entity.freeze = true
+			entity.set_physics_process(false)
 	player_ball.normalized_event.connect(_observe_event)
 	player_ball.respawn_state_changed.connect(func(active):
 		if active:
@@ -104,7 +116,7 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	var positions := {}
 	for entity in _entities:
 		positions[PhysicsEventGate.stable_id(entity)] = entity.position
-	_layout = {"positions": positions, "patrol_direction": monster.initial_direction,
+	_layout = {"version": LAYOUT_VERSION, "positions": positions, "patrol_direction": monster.initial_direction,
 		"patrol_range": monster.patrol_half_range, "patrol_axis": monster.patrol_axis,
 		"entry": entry, "exit_z": EXIT_Z}
 	if DisplayServer.get_name() != "headless":
@@ -125,10 +137,20 @@ func is_finished() -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	if is_finished():
+	if not is_instance_valid(_stage) or is_finished():
+		return
+	if _start_phase == StartPhase.PARKED:
+		# Give every newly built scene one complete solver step while parked.
+		_start_phase = StartPhase.LAUNCH
+		return
+	if _start_phase == StartPhase.LAUNCH:
+		_launch(delta)
 		return
 	var local := _track.to_local(player_ball.global_position)
 	var speed := player_ball.linear_velocity.dot(-_track.global_basis.z)
+	_timed_steps += 1
+	if _timed_steps == 1:
+		_result["first_step"] = {"t": delta, "position": _point(local), "velocity": _local_velocity()}
 	if _previous_position.z > EXIT_Z and local.z <= EXIT_Z and not player_ball.is_respawning:
 		var fraction := inverse_lerp(_previous_position.z, local.z, EXIT_Z)
 		var crossing := _previous_position.lerp(local, fraction)
@@ -138,15 +160,7 @@ func _physics_process(delta: float) -> void:
 			return
 		_note("missed_exit", _track.to_global(crossing))
 	_elapsed += delta
-	var axis := _input_axis()
-	if axis != _axis:
-		_note("input", player_ball.global_position, {"axis": axis})
-		_axis = axis
-	var stats := player_ball.synergy_bus.stats
-	var accel := _thrust.compute_lateral_accel(axis, stats.get_stat("tilt_lateral_force_mult"),
-		player_ball.is_airborne(), stats.get_stat("air_control"))
-	player_ball.step_ball(delta, axis, accel)
-	_reaction.advance(delta)
+	_step_simulation(delta)
 	if player_ball.is_respawning:
 		_finish("fall", local, speed)
 	elif _elapsed >= TIMEOUT_S:
@@ -155,6 +169,38 @@ func _physics_process(delta: float) -> void:
 	_previous_forward_speed = speed
 	if is_instance_valid(_camera):
 		_update_view()
+
+
+func _launch(delta: float) -> void:
+	for entity in _entities:
+		if entity is RigidBody3D:
+			entity.freeze = false
+			entity.set_physics_process(true)
+	player_ball.reset_for_track(_track.to_global(_layout.entry))
+	var speed: float = _result.entry_speed
+	player_ball.linear_velocity = -_track.global_basis.z * speed
+	player_ball.angular_velocity = -_track.global_basis.x * (speed / player_ball.current_radius)
+	player_ball._saved_velocity_pre_step = player_ball.linear_velocity
+	_previous_position = _track.to_local(player_ball.global_position)
+	_previous_forward_speed = player_ball.linear_velocity.dot(-_track.global_basis.z)
+	_start_phase = StartPhase.RUNNING
+	_step_simulation(delta, true)
+
+
+func _step_simulation(delta: float, first_input: bool = false) -> void:
+	var axis := _input_axis()
+	if first_input or axis != _axis:
+		_note("input", player_ball.global_position, {"axis": axis, "velocity": _local_velocity()})
+		_axis = axis
+	var stats := player_ball.synergy_bus.stats
+	var accel := _thrust.compute_lateral_accel(axis, stats.get_stat("tilt_lateral_force_mult"),
+		player_ball.is_airborne(), stats.get_stat("air_control"))
+	player_ball.step_ball(delta, axis, accel)
+	_reaction.advance(delta)
+
+
+func _local_velocity() -> Array[float]:
+	return _point(_track.global_basis.inverse() * player_ball.linear_velocity)
 
 
 func _input_axis() -> float:
@@ -167,31 +213,30 @@ func _input_axis() -> float:
 
 
 func _enqueue_burst(ctx: PhysicsEventContext, source: ChainMonster) -> void:
+	var blast := ctx.copy_context()
+	_burst_sequence += 1
+	blast.parent_event_id = "probe:burst:%d" % _burst_sequence
 	var trigger := "contact" if ctx.world_pos.distance_to(source.global_position) > 0.001 else "timeout"
-	_note("burst", ctx.world_pos, {"id": ctx.entity_id, "root": ctx.root_event_id, "trigger": trigger,
+	_note("burst", ctx.world_pos, {"id": ctx.entity_id, "root": ctx.root_event_id, "burst_event": blast.parent_event_id, "trigger": trigger,
 		"center": _point(_track.to_local(source.global_position))})
 	player_ball.effect_queue.enqueue_wave({"source_id": PhysicsEventContext.CHAIN_BURST,
 		"source_node": weakref(source), "position": ctx.world_pos, "radius": ctx.wave_radius,
-		"impulse_ns": ctx.wave_impulse, "event_context": ctx})
+		"impulse_ns": ctx.wave_impulse, "event_context": blast})
 
 
 func _observe_wave(ctx: PhysicsEventContext) -> void:
-	if ctx.kind == PhysicsEventContext.CHAIN_BURST and PhysicsEventGate.has_player_owner(ctx):
-		_burst_roots[ctx.root_event_id] = ctx.entity_id
-		for entity_id in _derived.get(ctx.root_event_id, {}):
-			if entity_id != ctx.entity_id:
-				telemetry.record_chain_target(entity_id)
+	if ctx.kind == PhysicsEventContext.CHAIN_BURST and PhysicsEventGate.has_player_owner(ctx) and not ctx.parent_event_id.is_empty():
+		_processed_bursts[ctx.parent_event_id] = {"source_id": ctx.entity_id, "root_id": ctx.root_event_id}
 
 
 func _observe_event(ctx: PhysicsEventContext) -> void:
 	if ctx.event_name != "smash":
 		return
-	_note("smash", ctx.world_pos, {"id": ctx.entity_id, "source": ctx.source_kind, "root": ctx.root_event_id})
-	if ctx.source_kind == "derived":
-		var ids: Dictionary = _derived.get_or_add(ctx.root_event_id, {})
-		ids[ctx.entity_id] = true
-		if _burst_roots.has(ctx.root_event_id) and _burst_roots[ctx.root_event_id] != ctx.entity_id:
-			telemetry.record_chain_target(ctx.entity_id)
+	_note("smash", ctx.world_pos, {"id": ctx.entity_id, "source": ctx.source_kind, "root": ctx.root_event_id,
+		"burst_event": ctx.parent_event_id})
+	var burst: Dictionary = _processed_bursts.get(ctx.parent_event_id, {})
+	if ctx.source_kind == "derived" and not burst.is_empty() and burst.root_id == ctx.root_event_id and burst.source_id != ctx.entity_id:
+		telemetry.record_chain_target(ctx.entity_id)
 
 
 func _finish(status: String, local: Vector3, speed: float) -> void:

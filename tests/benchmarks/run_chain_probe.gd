@@ -45,6 +45,8 @@ func _run() -> void:
 	var samples := 0
 	for shape in shapes:
 		for case_id in ChainRunFixture.CASES:
+			# Build every run from the same boundary, including the first run.
+			await physics_frame
 			_fixture.setup_case(case_id, _seed, shape, _build_ids, _entry_speed)
 			while not _fixture.is_finished():
 				await physics_frame

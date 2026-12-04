@@ -6,6 +6,8 @@ const MONSTER_ID := "fixture:burst"
 
 func run() -> void:
 	await test_encounter_fixture_restarts_initial_state()
+	await test_encounter_start_phase_is_consistent()
+	await test_encounter_counts_only_burst_caused_smashes()
 	await test_temporary_slime_removal_releases_slowdown()
 	await test_patrol_slime_is_bounded_and_stops_on_knockdown()
 	test_fuse_consumes_once()
@@ -2805,6 +2807,75 @@ func test_encounter_fixture_restarts_initial_state() -> void:
 	assert_eq(fixture.sample_result(), first_result, "Restart clears measurement state")
 	fixture.setup_case("encounter_bypass", 1001, "sphere", cards, 12.0)
 	assert_eq(fixture.initial_layout(), first_layout, "Hit and bypass start with the same layout and measurement gate")
+	fixture.queue_free()
+	await scene_tree.process_frame
+
+
+func test_encounter_start_phase_is_consistent() -> void:
+	var fixture := ChainRunFixture.new()
+	scene_tree.root.add_child(fixture)
+	fixture.set_physics_process(false)
+	var cards: Array[String] = []
+	# Build the first run between physics ticks and later runs from physics_frame,
+	# as the probe does when it switches cases or shapes.
+	await scene_tree.process_frame
+	for shape in ChainRunFixture.SHAPES:
+		for case_id in ChainRunFixture.CASES:
+			fixture.setup_case(case_id, 1001, shape, cards, 12.0)
+			while not fixture.is_finished():
+				await scene_tree.physics_frame
+			var result := fixture.sample_result()
+			var first_input: Dictionary = result.timeline.filter(func(row): return row.kind == "input")[0]
+			var entry: Vector3 = fixture.initial_layout().entry
+			assert_approx(float(first_input.t), 0.0, 0.00001, "%s/%s applies its first input at t=0" % [shape, case_id])
+			assert_true(Vector3(first_input.position[0], first_input.position[1], first_input.position[2]).is_equal_approx(entry),
+				"%s/%s first samples the actual entry plane" % [shape, case_id])
+			assert_approx(float(first_input.axis), 0.32 if case_id == "encounter_hit" else -0.78, 0.00001, "The first input uses the case pulse")
+			var velocity: Array = first_input.get("velocity", [])
+			assert_true(velocity.size() == 3 and Vector3(velocity[0], velocity[1], velocity[2]).is_equal_approx(Vector3.FORWARD * 12.0),
+				"All runs sample the same track-local velocity before input")
+			var after: Dictionary = result.get("first_step", {})
+			assert_approx(float(after.get("t", -1.0)), 1.0 / 60.0, 0.00001, "The first solved step is sampled one tick after input")
+			assert_true(after.has("position") and float(after.position[2]) < -0.15,
+				"Jolt advances from the entry after, not before, the first timed input")
+			assert_true(after.has("velocity") and float(after.velocity[0]) * float(first_input.axis) > 0.0,
+				"The first solved step already contains the intended lateral input")
+	fixture.queue_free()
+	await scene_tree.process_frame
+
+
+func test_encounter_counts_only_burst_caused_smashes() -> void:
+	var fixture := ChainRunFixture.new()
+	scene_tree.root.add_child(fixture)
+	var cards: Array[String] = []
+	fixture.setup_case("encounter_hit", 1001, "sphere", cards, 12.0)
+	var before := fixture.player_ball.make_event_context()
+	before.owner = weakref(fixture.player_ball)
+	before.root_event_id = "fixture:shared-root"
+	before.source_kind = "derived"
+	before.event_name = "smash"
+	before.entity_id = "fixture:before"
+	fixture._observe_event(before)
+	var burst := before.copy_context()
+	burst.kind = PhysicsEventContext.CHAIN_BURST
+	burst.entity_id = "encounter:burst"
+	burst.parent_event_id = "fixture:burst-event"
+	fixture._observe_wave(burst)
+	assert_eq(fixture.telemetry.chain_target_ids(), [], "A same-root smash before the burst cannot be credited retroactively")
+	var unrelated := before.copy_context()
+	unrelated.entity_id = "fixture:unrelated-after"
+	fixture._observe_event(unrelated)
+	assert_eq(fixture.telemetry.chain_target_ids(), [], "A later smash with only a shared root is not caused by the burst")
+	var after := before.copy_context()
+	after.entity_id = "fixture:burst-target"
+	after.parent_event_id = burst.parent_event_id
+	var wrong_root := after.copy_context()
+	wrong_root.entity_id = "fixture:wrong-root"
+	wrong_root.root_event_id = "fixture:independent"
+	fixture._observe_event(wrong_root)
+	fixture._observe_event(after)
+	fixture._observe_event(after)
+	assert_eq(fixture.telemetry.chain_target_ids(), ["fixture:burst-target"], "A confirmed burst descendant counts once")
 	fixture.queue_free()
 	await scene_tree.process_frame
 
