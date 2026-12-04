@@ -79,6 +79,7 @@ func _build_visuals() -> void:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if is_detonated:
 		return
+	PhysicsEventGate.advance_environment_motion(self, state)
 	var tick := Engine.get_physics_frames()
 	var current_contacts: Dictionary = {}
 	var contact_impulse := Vector3.ZERO
@@ -93,6 +94,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				_player_contact_tick = tick
 			continue
 		var id := other.get_instance_id()
+		if impulse.length_squared() > 0.000001:
+			PhysicsEventGate.inherit_environment_motion(self, other, state)
 		if _contacts_with_impulse.has(id):
 			current_contacts[id] = true
 		elif impulse.length_squared() > 0.000001:
@@ -101,9 +104,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				# Jolt returns the world-space point on this body.
 				reaction_controller.observe_contact(self, other, state.get_contact_local_position(index), tick)
 		if is_patrolling and impulse.length_squared() >= BouncerSlime.DISLODGE_IMPULSE ** 2 and impulse.length_squared() > _environment_impulse.length_squared():
-			var origin := PhysicsEventGate.motion_context(other)
+			var origin := PhysicsEventGate.rigid_contact_context(self, other)
 			_environment_hit = origin.copy_context() if origin != null else PhysicsEventContext.new()
-			_environment_hit.source_kind = "derived" if origin != null else "environment"
+			_environment_hit.source_kind = "derived" if PhysicsEventGate.has_player_owner(_environment_hit) else "environment"
 			_environment_hit.physics_tick = tick
 			_environment_hit.world_pos = state.get_contact_local_position(index)
 			_environment_hit.target_position_snapshot = state.transform.origin
@@ -200,7 +203,7 @@ func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
 	ctx.physics_tick = Engine.get_physics_frames()
 	if impulse >= BouncerSlime.DISLODGE_IMPULSE and _knock_down(ctx):
 		_notify_derived_displacement(ctx, direction * impulse / mass)
-	apply_central_impulse(direction * impulse)
+	PhysicsEventGate.apply_wave_impulse(self, event, direction * impulse)
 	_queued_shockwave_dv += impulse / mass
 
 

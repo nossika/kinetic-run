@@ -1,6 +1,9 @@
 class_name PhysicsEventGate
 extends RefCounted
 
+const ENVIRONMENT_MOTION := &"environment_motion_slow_time"
+const MOTION_REST_S := 0.30
+
 var time_s := 0.0
 var air_time := 0.0
 var stable_ground_time := 0.0
@@ -122,7 +125,49 @@ static func record_environment_displacement(entity: Node, tick: int) -> void:
 	if not entity.has_meta("environment_displacement_tick"):
 		entity.set_meta("environment_displacement_tick", tick)
 
+static func record_environment_motion(entity: RigidBody3D) -> void:
+	entity.set_meta(ENVIRONMENT_MOTION, 0.0)
+	entity.remove_meta("player_owned_root")
+	record_environment_displacement(entity, Engine.get_physics_frames())
+
+static func has_environment_motion(entity: RigidBody3D) -> bool:
+	return entity.has_meta(ENVIRONMENT_MOTION)
+
+static func advance_environment_motion(entity: RigidBody3D, state: PhysicsDirectBodyState3D) -> void:
+	if not has_environment_motion(entity):
+		return
+	var slow_time: float = entity.get_meta(ENVIRONMENT_MOTION)
+	if _has_motion(state):
+		if slow_time > 0.0:
+			entity.set_meta(ENVIRONMENT_MOTION, 0.0)
+	elif slow_time + state.step + 0.000001 < MOTION_REST_S:
+		entity.set_meta(ENVIRONMENT_MOTION, slow_time + state.step)
+	else:
+		entity.remove_meta(ENVIRONMENT_MOTION)
+
+static func inherit_environment_motion(entity: RigidBody3D, other: RigidBody3D, state: PhysicsDirectBodyState3D) -> void:
+	# Only a moving recipient inherits; resting contacts cannot keep the tag alive.
+	if not has_environment_motion(entity) and has_environment_motion(other) and not entity.freeze and _has_motion(state):
+		record_environment_motion(entity)
+
+static func _has_motion(state: PhysicsDirectBodyState3D) -> bool:
+	return state.linear_velocity.length_squared() >= 1.0 or state.angular_velocity.length_squared() >= 1.0
+
+static func rigid_contact_context(entity: RigidBody3D, other: RigidBody3D) -> PhysicsEventContext:
+	# An active environmental impulse cannot inherit the other body's stale player root.
+	if has_environment_motion(entity) or has_environment_motion(other):
+		var ctx := PhysicsEventContext.new()
+		ctx.clear_player_ownership()
+		return ctx
+	return motion_context(other)
+
+static func apply_wave_impulse(entity: RigidBody3D, ctx: PhysicsEventContext, impulse: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
+	if ctx.source_kind == "environment" and not entity.freeze and impulse.length_squared() > 0.000001:
+		record_environment_motion(entity)
+	entity.apply_impulse(impulse, offset)
+
 static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: RigidBody3D) -> void:
+	advance_environment_motion(entity, state)
 	motion_context(entity)
 	for i in range(state.get_contact_count()):
 		var other := state.get_contact_collider_object(i)
@@ -131,8 +176,10 @@ static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: Ri
 		var impulse := state.get_contact_impulse(i)
 		if impulse.length_squared() <= 0.000001:
 			continue
-		var origin := motion_context(other)
-		if origin != null:
+		var origin := rigid_contact_context(entity, other)
+		if origin != null and origin.source_kind == "environment":
+			inherit_environment_motion(entity, other, state)
+		elif origin != null:
 			var ball = origin.owner.get_ref()
 			ball.queue_debris_contact(entity, impulse / maxf(0.05, entity.mass), origin)
 		elif not entity.has_meta("environment_displacement_tick") and not ("is_dislodged" in entity and entity.is_dislodged):
@@ -158,7 +205,7 @@ func observe_motion_speed(entity_id: String, speed: float, now_s: float) -> void
 		origin.slow_since = -1.0
 	elif float(origin.slow_since) < 0.0:
 		origin.slow_since = now_s
-	elif now_s - float(origin.slow_since) + 0.000001 >= 0.30:
+	elif now_s - float(origin.slow_since) + 0.000001 >= MOTION_REST_S:
 		_motion.erase(entity_id)
 
 static func motion_context(entity: Node) -> PhysicsEventContext:

@@ -678,6 +678,8 @@ func _contact_kind(entity: Node) -> String:
 	return ""
 
 func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
+	if ctx.source_kind == "direct":
+		entity.remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
 	ctx.owner = weakref(self)
 	if ctx.root_speed <= 0.0:
 		ctx.root_speed = ctx.speed
@@ -685,7 +687,7 @@ func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
 	entity.set_meta("player_owned_root", ctx.copy_context())
 
 func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
-	if is_respawning or _is_paused:
+	if is_respawning or _is_paused or PhysicsEventGate.has_environment_motion(entity):
 		return
 	var ctx := origin.copy_context()
 	ctx.mass = mass

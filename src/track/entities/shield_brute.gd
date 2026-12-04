@@ -129,7 +129,7 @@ func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
 	if impulse_vec.length() > clamped_vec.length() + 0.000001:
 		set_meta("debris_speed_clips", int(get_meta("debris_speed_clips", 0)) + 1)
 	if clamped_vec.length_squared() > 0.0001:
-		apply_impulse(clamped_vec, up_dir * 0.18)
+		PhysicsEventGate.apply_wave_impulse(self, event, clamped_vec, up_dir * 0.18)
 		_queued_shockwave_dv += clamped_vec.length() / maxf(0.05, mass)
 	if linear_velocity.length() > MAX_SHOCKWAVE_SPEED:
 		linear_velocity = linear_velocity.normalized() * MAX_SHOCKWAVE_SPEED

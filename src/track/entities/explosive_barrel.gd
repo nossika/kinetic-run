@@ -16,7 +16,6 @@ var is_dislodged: bool = false
 var _barrel_mesh_inst: MeshInstance3D = null
 var _saved_linear_velocity: Vector3 = Vector3.ZERO
 var _queued_shockwave_dv: float = 0.0
-var _environment_driven := false
 
 
 func _init() -> void:
@@ -121,11 +120,7 @@ func on_body_contact(body: Node) -> void:
 		var rel_post := (rb.linear_velocity - linear_velocity).length()
 		var rel_pre := (rb_pre_est - _saved_linear_velocity).length()
 		if maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD:
-			var origin := PhysicsEventGate.motion_context(rb)
-			if origin == null and (_environment_driven or (rb is ExplosiveBarrel and rb._environment_driven)):
-				origin = PhysicsEventContext.new()
-				origin.clear_player_ownership()
-			detonate(origin)
+			detonate(PhysicsEventGate.rigid_contact_context(self, rb))
 
 
 func detonate(origin_event: PhysicsEventContext = null) -> void:
@@ -133,9 +128,8 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 	var ball = event.owner.get_ref() if PhysicsEventGate.has_player_owner(event) else null
 	if is_detonated:
 		return
-	_environment_driven = event.source_kind == "environment"
-	if _environment_driven:
-		remove_meta("player_owned_root")
+	if event.source_kind == "environment":
+		PhysicsEventGate.record_environment_motion(self)
 	is_detonated = true
 	is_dislodged = true
 	visible = true
@@ -186,11 +180,7 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 func apply_burst_push(event: PhysicsEventContext, impulse: Vector3) -> void:
 	if impulse.length_squared() <= 0.000001:
 		return
-	if event.source_kind == "environment":
-		# Keep the world-owned cause if this push creates a later barrel impact.
-		_environment_driven = true
-		remove_meta("player_owned_root")
-	apply_central_impulse(impulse)
+	PhysicsEventGate.apply_wave_impulse(self, event, impulse)
 
 
 func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
@@ -216,7 +206,7 @@ func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
 	if impulse_vec.length() > clamped_vec.length() + 0.000001:
 		set_meta("debris_speed_clips", int(get_meta("debris_speed_clips", 0)) + 1)
 	if clamped_vec.length_squared() > 0.0001:
-		apply_impulse(clamped_vec, up_dir * 0.16)
+		PhysicsEventGate.apply_wave_impulse(self, event, clamped_vec, up_dir * 0.16)
 		_queued_shockwave_dv += clamped_vec.length() / maxf(0.05, mass)
 	if linear_velocity.length() > MAX_SHOCKWAVE_SPEED:
 		linear_velocity = linear_velocity.normalized() * MAX_SHOCKWAVE_SPEED

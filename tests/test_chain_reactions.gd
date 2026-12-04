@@ -12,6 +12,8 @@ func run() -> void:
 	await test_environment_chain_has_no_player_reward()
 	await test_burst_barrel_ownership()
 	await test_burst_barrel_ownership(true)
+	await test_burst_barrel_ownership(false, true)
+	await test_burst_barrel_ownership(false, false, true)
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_burst_clears_during_rescue()
 	await test_queued_burst_cancels_when_recycled()
@@ -201,13 +203,13 @@ func test_environment_chain_has_no_player_reward() -> void:
 	await _clean_up(world)
 
 
-func test_burst_barrel_ownership(second_is_barrel: bool = false) -> void:
+func test_burst_barrel_ownership(second_is_barrel: bool = false, stale_crate_owner: bool = false, crate_relay: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	# Resolve explicitly so player support does not restore gravity on the sloped track.
 	ball.set_physics_process(false)
 	var start := Vector3(30, 12, 0)
-	_place_ball(ball, start + Vector3(3.0, 0, -3.2))
+	_place_ball(ball, start + Vector3(5.5 if crate_relay else 3.0, 0, -3.2))
 	var monster := _spawn_burst(world, start)
 	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(3, 4, 2), "cross_right", 90.0)
 	world.track_generator._spawn_entity(wind)
@@ -227,34 +229,78 @@ func test_burst_barrel_ownership(second_is_barrel: bool = false) -> void:
 	if second_is_barrel:
 		blocker = TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
 	else:
-		blocker = TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+		blocker = TrackEntityFactory.create_crate(Vector3.ZERO, "light" if crate_relay else "medium")
 	world.track_generator._spawn_entity(blocker)
 	blocker.global_position = origin + Vector3.RIGHT * 5.3
 	blocker.gravity_scale = 0.0
+	var last_barrel: ExplosiveBarrel
+	if crate_relay:
+		last_barrel = TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
+		world.track_generator._spawn_entity(last_barrel)
+		last_barrel.global_position = origin + Vector3.RIGHT * 27.0
+		last_barrel.gravity_scale = 0.0
+		barrel.add_collision_exception_with(last_barrel)
+		last_barrel.add_collision_exception_with(barrel)
+	if stale_crate_owner:
+		var old_root := ball.make_event_context()
+		old_root.root_event_id = "fixture:stale-crate"
+		ball.claim_entity_motion(blocker, old_root)
 	var native_hits: Array[Node] = []
 	var barrel_blasts: Array[PhysicsEventContext] = []
 	var second_blasts: Array[PhysicsEventContext] = []
+	var relay_hits: Array[Node] = []
 	var rewards: Array[PhysicsEventContext] = []
 	var receipts: Array[Dictionary] = []
 	barrel.body_entered.connect(func(body): native_hits.append(body))
 	barrel.barrel_exploded.connect(func(ctx, _body): barrel_blasts.append(ctx))
 	if second_is_barrel:
 		(blocker as ExplosiveBarrel).barrel_exploded.connect(func(ctx, _body): second_blasts.append(ctx))
+	if crate_relay:
+		last_barrel.body_entered.connect(func(body): relay_hits.append(body))
+		last_barrel.barrel_exploded.connect(func(ctx, _body): second_blasts.append(ctx))
 	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
 	_advance(world, FUSE_DELAY)
 	assert_false(barrel.is_detonated, "The natural burst pushes the live barrel without detonating it directly")
 	await scene_tree.physics_frame
 	assert_gt(barrel.linear_velocity.x, 3.0, "The natural burst gives the barrel real motion toward the second entity")
+	if crate_relay:
+		var before_pause := barrel.global_position
+		world.request_pause()
+		for frame in range(130):
+			await scene_tree.physics_frame
+		assert_approx(barrel.global_position.distance_to(before_pause), 0.0, 0.01, "Pausing freezes the moving barrel and its motion provenance")
+		world.resume_from_pause()
 	for frame in range(35):
 		await scene_tree.physics_frame
 		if barrel.is_detonated:
 			break
+		if stale_crate_owner:
+			assert_approx(blocker.linear_velocity.length(), 0.0, 0.1, "The old player-owned crate is stationary before impact")
 	assert_true(native_hits.has(blocker), "Jolt reports the moving barrel striking the second entity")
 	assert_eq(barrel_blasts.size(), 1, "The physical strike still detonates the barrel")
 	if not barrel_blasts.is_empty():
 		assert_lt(ball.global_position.distance_to(barrel_blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The player stands within barrel boost range")
 		assert_eq(barrel_blasts[0].source_kind, "environment", "The barrel inherits the burst's environmental origin")
+		assert_true(barrel_blasts[0].owner == null, "The moving environmental barrel cannot borrow the target's old player root")
+	if crate_relay:
+		assert_gt(blocker.linear_velocity.x, 3.0, "The first barrel transfers actual momentum to the relay crate")
+		blocker.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+		blocker.linear_damp = 0.0
+		_place_ball(ball, last_barrel.global_position + Vector3(0, 0, -3.2))
+		# Leave the first barrel wave queued so only the native contact can set off the last barrel.
+		var relay_steps := 0
+		for frame in range(360):
+			await scene_tree.physics_frame
+			relay_steps += 1
+			if last_barrel.is_detonated:
+				break
+		assert_gt(relay_steps, 120, "A long-running moving crate retains the same physical cause")
+		assert_true(relay_hits.has(blocker), "Jolt reports the crate striking the second barrel")
+		assert_eq(second_blasts.size(), 1, "The second barrel detonates before any pending barrel wave resolves")
+		if not second_blasts.is_empty():
+			assert_lt(ball.global_position.distance_to(second_blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The player is also in range of the second barrel")
+			assert_true(second_blasts[0].source_kind == "environment" and second_blasts[0].owner == null, "The second barrel inherits environmental motion through the crate")
 	ball.resolve_effects()
 	if second_is_barrel:
 		assert_eq(second_blasts.size(), 1, "The other barrel also detonates after impact")
