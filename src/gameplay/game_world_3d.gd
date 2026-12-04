@@ -566,11 +566,13 @@ func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -
 			var falloff := clampf(1.0 - dist / (radius * 1.25), 0.35, 1.0)
 			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, PhysicsEventGate.stable_id(source), "barrel")
 	if not player_owned or not player_ball.is_respawning:
+		# The blast is already committed; its snapshot does not need the spent barrel.
+		var blast := event.copy_context()
+		blast.source_node = null
 		if not player_owned:
-			event = event.copy_context()
-			event.clear_player_ownership()
-		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel", "source_node": weakref(source),
-			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": event})
+			blast.clear_player_ownership()
+		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel",
+			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": blast})
 
 
 func _spawn_vfx_ring(origin: Vector3, max_radius: float) -> void:

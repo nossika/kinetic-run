@@ -58,7 +58,11 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 				barrel.settle_shockwaves(pending.hits)
 
 func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hits: Dictionary) -> void:
-	while not _waves.is_empty() and _waves_this_step < budget:
+	# Native contacts may emit waves while collecting. Do not admit them to this round.
+	var round_count := mini(_waves.size(), budget - _waves_this_step)
+	for _index in range(round_count):
+		if _waves.is_empty():
+			break
 		var intent: Dictionary = _waves.pop_front()
 		_waves_this_step += 1
 		var ctx: PhysicsEventContext = intent.get("event_context", PhysicsEventContext.new())
@@ -86,11 +90,11 @@ func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hit
 		wave_processed.emit(ctx)
 		var targets: Array = intent.targets if intent.has("targets") else _snapshot_targets(active_entities)
 		for target in targets:
+			if target.id == ctx.entity_id:
+				continue
 			var entity = target.node.get_ref()
 			if not is_instance_valid(entity) or entity.is_queued_for_deletion():
 				_cancelled.append({"source_id": intent.get("source_id", "wave"), "cancelled_reason": "recycled"})
-				continue
-			if target.id == ctx.entity_id:
 				continue
 			if ctx.kind == PhysicsEventContext.CHAIN_BURST and entity is ExplosiveBarrel:
 				# A natural burst may push a barrel, but must not invoke its boost facility.

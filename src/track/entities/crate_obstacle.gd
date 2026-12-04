@@ -100,7 +100,7 @@ func _physics_process(_delta: float) -> void:
 	if not is_dislodged and (linear_velocity.length_squared() > 0.35 or angular_velocity.length_squared() > 0.45):
 		dislodge()
 	if get_parent() is Node3D and position.y < ABYSS_LOCAL_Y:
-		queue_free()
+		queue_free.call_deferred()
 
 
 func dislodge() -> void:

@@ -169,7 +169,7 @@ func _physics_process(delta: float) -> void:
 	_environment_hit_source = null
 	_environment_impulse = Vector3.ZERO
 	if position.y < BouncerSlime.ABYSS_LOCAL_Y:
-		queue_free()
+		queue_free.call_deferred()
 
 
 func _step_patrol(delta: float) -> void:

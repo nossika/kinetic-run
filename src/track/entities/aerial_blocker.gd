@@ -160,7 +160,7 @@ func _physics_process(delta: float) -> void:
 			angular_velocity = Vector3.ZERO
 
 	if get_parent() is Node3D and position.y < ABYSS_LOCAL_Y:
-		queue_free()
+		queue_free.call_deferred()
 
 
 func untether() -> void:

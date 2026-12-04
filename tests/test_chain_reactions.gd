@@ -35,6 +35,11 @@ func run() -> void:
 	await test_barrel_settlement_freezes_provenance(true, "abyss")
 	await test_barrel_wave_candidates_prefer_player(false)
 	await test_barrel_wave_candidates_prefer_player(true)
+	await test_native_barrel_wave_starts_next_round()
+	for source_kind in ["crate", "monster"]:
+		await test_mixed_abyss_contact_keeps_root(source_kind, false)
+		await test_mixed_abyss_contact_keeps_root(source_kind, true)
+	await test_late_abyss_barrel_wave_in_race_loop()
 	await test_direct_player_keeps_barrel_boost()
 	await test_unowned_barrel_only_clears()
 	await test_unsampled_environment_relay_only_clears()
@@ -829,6 +834,147 @@ func test_barrel_wave_candidates_prefer_player(player_first: bool) -> void:
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(),
 		1, "Competing ordinary waves grant exactly one legal boost")
 	await _clean_up(world)
+
+
+func test_native_barrel_wave_starts_next_round() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3.FORWARD * 4.0)
+	var native_barrel := _spawn_review_barrel(world, center)
+	var wave_barrel := _spawn_review_barrel(world, center + Vector3.RIGHT * 4.0)
+	for body in [native_barrel, wave_barrel]:
+		body.set_physics_process(false)
+	var driver := _spawn_review_crate(world, center + Vector3.LEFT * 2.0)
+	var blasts: Array[PhysicsEventContext] = []
+	var order: Array[String] = []
+	var native_id := PhysicsEventGate.stable_id(native_barrel)
+	ball.effect_queue.wave_processed.connect(func(ctx): order.append("wave:" + ctx.entity_id))
+	wave_barrel.barrel_exploded.connect(func(ctx, _body):
+		blasts.append(ctx)
+		order.append("blast:round-target")
+		native_barrel.queue_free())
+	await scene_tree.physics_frame
+	var root := ball.make_event_context()
+	root.root_event_id = "fixture:native-next-round"
+	ball.claim_entity_motion(driver, root)
+	driver.linear_velocity = Vector3.RIGHT * 12.0
+	await _wait_for_review_native_hit(native_barrel, driver)
+	var unowned := PhysicsEventContext.new()
+	unowned.clear_player_ownership()
+	unowned.entity_id = "fixture:original-wave"
+	ball.effect_queue.enqueue_wave({"source_id": "barrel", "event_context": unowned,
+		"position": center + Vector3.RIGHT * 2.0, "radius": 2.5, "impulse_ns": 30.0})
+	ball.resolve_effects()
+	assert_true(native_barrel.is_detonated, "The original wave discovers a real native hit on the first barrel")
+	assert_eq(blasts.size(), 1, "The other barrel detonates once from the original round")
+	if blasts.size() == 1:
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "A wave emitted during collection cannot steal a pending detonation from the current round")
+	assert_true(native_barrel.is_queued_for_deletion(), "The spent native barrel retires before the next round processes")
+	assert_eq(order.count("wave:" + native_id), 1, "The committed native blast survives retirement between rounds")
+	assert_gt(order.find("wave:" + native_id), order.find("blast:round-target"), "The new native barrel wave processes only after the current round commits")
+	await _clean_up(world)
+
+
+func test_mixed_abyss_contact_keeps_root(source_kind: String, source_first: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := world.track_generator.track_local_to_world(Vector3(30, ExplosiveBarrel.ABYSS_LOCAL_Y - 0.3, 0))
+	_place_ball(ball, origin + Vector3.FORWARD * 4.0)
+	var barrel := _spawn_review_barrel(world, origin)
+	var start := origin + Vector3.LEFT * 2.0
+	var driver: RigidBody3D
+	if source_kind == "monster":
+		var monster := _spawn_burst(world, start)
+		assert_true(monster.on_ball_physical_impact(3.0), "The source monster is dislodged before the fixture sends it into the barrel")
+		monster.gravity_scale = 0.0
+		driver = monster
+	else:
+		driver = _spawn_review_crate(world, start)
+	driver.set_physics_process(false)
+	barrel.set_physics_process(false)
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var root := ball.make_event_context()
+	root.root_event_id = "fixture:abyss-" + source_kind
+	ball.claim_entity_motion(driver, root)
+	driver.linear_velocity = Vector3.RIGHT * 12.0
+	await _wait_for_review_native_hit(barrel, driver)
+	assert_lt(driver.position.y, ExplosiveBarrel.ABYSS_LOCAL_Y, "The %s is eligible for abyss recycling on impact" % source_kind)
+	for body in ([driver, barrel] if source_first else [barrel, driver]):
+		body._physics_process(0.0)
+	ball.resolve_effects()
+	assert_eq(blasts.size(), 1, "Recycling order does not drop a native hit from a %s" % source_kind)
+	if blasts.size() == 1:
+		assert_eq(blasts[0].root_event_id, root.root_event_id, "The %s keeps its sampled root for this contact" % source_kind)
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.get("applied_delta_v", 0.0) > 0.0).size(),
+		1, "The %s impact grants one boost in either retirement order" % source_kind)
+	await scene_tree.physics_frame
+	assert_false(is_instance_valid(driver) or is_instance_valid(barrel), "Both mixed bodies still recycle after the physics step")
+	await _clean_up(world)
+
+
+func test_late_abyss_barrel_wave_in_race_loop() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := world.track_generator.track_local_to_world(Vector3(30, ExplosiveBarrel.ABYSS_LOCAL_Y - 0.15, 0))
+	_place_ball(ball, Vector3(30, 10, 0))
+	var barrel := _spawn_review_barrel(world, origin)
+	var barrel_id := PhysicsEventGate.stable_id(barrel)
+	var driver := _spawn_review_crate(world, origin + Vector3(-2, 0.3, 0))
+	var target := _spawn_review_crate(world, origin + Vector3(0, 1.5, -3.0))
+	var detonation_ticks: Array[int] = []
+	var wave_ticks: Array[int] = []
+	var recycled_waves: Array[Dictionary] = []
+	barrel.set_physics_process(false)
+	barrel.barrel_exploded.connect(func(_ctx, _body): detonation_ticks.append(Engine.get_physics_frames()))
+	ball.effect_queue.wave_processed.connect(func(ctx):
+		if ctx.entity_id == barrel_id:
+			wave_ticks.append(Engine.get_physics_frames()))
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "barrel" and receipt.cancelled_reason == "recycled":
+			recycled_waves.append(receipt))
+	world.set_physics_process(true)
+	await scene_tree.physics_frame
+	driver.linear_velocity = Vector3.RIGHT * 12.0
+	await _wait_for_review_native_hit(barrel, driver)
+	barrel.set_physics_process(true)
+	for frame in range(5):
+		await scene_tree.physics_frame
+	assert_eq(world.game_state, "RACING", "The world uses the normal racing callbacks")
+	assert_eq(detonation_ticks.size(), 1, "The late native source detonates once before abyss retirement")
+	assert_false(is_instance_valid(barrel), "The source is recycled by the normal entity callback")
+	assert_eq(wave_ticks.size(), 1, "The normal race loop settles the late clearing wave once")
+	if wave_ticks.size() == 1 and detonation_ticks.size() == 1:
+		assert_gt(wave_ticks[0], detonation_ticks[0], "The late clearing wave crosses the source's retirement boundary")
+	assert_eq(recycled_waves.size(), 0, "Retiring a barrel does not cancel its committed clearing wave")
+	assert_gt(target.linear_velocity.length(), 0.5, "The late clearing wave transfers a real impulse to a surviving target")
+	await _clean_up(world)
+
+
+func _spawn_review_crate(world: GameWorld3D, at: Vector3) -> CrateObstacle:
+	var crate := TrackEntityFactory.create_crate(Vector3.ZERO, "medium") as CrateObstacle
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = at
+	crate.gravity_scale = 0.0
+	return crate
+
+
+func _wait_for_review_native_hit(barrel: ExplosiveBarrel, driver: RigidBody3D) -> void:
+	for frame in range(16):
+		await scene_tree.physics_frame
+		var hit: Dictionary = barrel._native_impacts.get(driver.get_instance_id(), {})
+		if barrel._native_impact_tick == Engine.get_physics_frames() and not hit.is_empty():
+			var speed := PhysicsEventGate.rigid_impact_speed(barrel, driver, hit.impulse)
+			if speed > ExplosiveBarrel.RB_IMPACT_SPEED_THRESHOLD:
+				assert_true(true, "Jolt samples a qualifying native barrel impact")
+				return
+	assert_true(false, "Jolt samples a qualifying native barrel impact")
 
 
 func test_direct_player_keeps_barrel_boost() -> void:
