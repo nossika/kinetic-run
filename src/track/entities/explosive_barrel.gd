@@ -19,6 +19,7 @@ var _queued_shockwave_dv: float = 0.0
 var _shockwave_tick := -1
 var _native_impacts: Dictionary = {}
 var _native_impact_tick := -1
+var native_blast_tick := -1
 
 
 func _init() -> void:
@@ -108,7 +109,7 @@ func _flush_native_impacts() -> void:
 	PhysicsEventGate.settle_environment_contacts()
 	var player_hit := PhysicsEventGate.player_impact(get_instance_id())
 	if player_hit != null and PhysicsEventGate.has_player_owner(player_hit):
-		detonate(player_hit)
+		detonate(player_hit, true)
 		return
 	var origin := player_hit
 	var priority := _impact_priority(origin)
@@ -134,7 +135,7 @@ func _flush_native_impacts() -> void:
 				strongest = strength
 				source_id = id
 	if has_impact:
-		detonate(origin)
+		detonate(origin, true)
 
 
 func _impact_priority(ctx: PhysicsEventContext) -> int:
@@ -175,7 +176,7 @@ func _qualifies_rigid_impact(body: RigidBody3D) -> bool:
 	return maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD
 
 
-func detonate(origin_event: PhysicsEventContext = null) -> void:
+func detonate(origin_event: PhysicsEventContext = null, native_contact: bool = false) -> void:
 	if is_detonated:
 		return
 	PhysicsEventGate.settle_environment_contacts()
@@ -228,6 +229,8 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 	event.world_pos = origin
 	event.wave_radius = BLAST_RADIUS
 	event.entity_id = PhysicsEventGate.stable_id(self)
+	if native_contact:
+		native_blast_tick = Engine.get_physics_frames()
 	if ball != null:
 		ball.claim_entity_motion(self, event)
 	barrel_exploded.emit(event, self)

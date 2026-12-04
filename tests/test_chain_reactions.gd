@@ -35,7 +35,10 @@ func run() -> void:
 	await test_barrel_settlement_freezes_provenance(true, "abyss")
 	await test_barrel_wave_candidates_prefer_player(false)
 	await test_barrel_wave_candidates_prefer_player(true)
-	await test_native_barrel_wave_starts_next_round()
+	await test_native_barrel_wave_starts_next_round(false)
+	await test_native_barrel_wave_starts_next_round(true)
+	await test_native_barrel_wave_starts_next_round(false, true)
+	await test_native_barrel_wave_starts_next_round(true, true)
 	for source_kind in ["crate", "monster"]:
 		await test_mixed_abyss_contact_keeps_root(source_kind, false)
 		await test_mixed_abyss_contact_keeps_root(source_kind, true)
@@ -836,7 +839,7 @@ func test_barrel_wave_candidates_prefer_player(player_first: bool) -> void:
 	await _clean_up(world)
 
 
-func test_native_barrel_wave_starts_next_round() -> void:
+func test_native_barrel_wave_starts_next_round(native_first: bool, next_round_relay: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	ball.set_physics_process(false)
@@ -844,17 +847,27 @@ func test_native_barrel_wave_starts_next_round() -> void:
 	_place_ball(ball, center + Vector3.FORWARD * 4.0)
 	var native_barrel := _spawn_review_barrel(world, center)
 	var wave_barrel := _spawn_review_barrel(world, center + Vector3.RIGHT * 4.0)
+	var downstream: ExplosiveBarrel
+	var downstream_blasts: Array[PhysicsEventContext] = []
+	if next_round_relay:
+		downstream = _spawn_review_barrel(world, center + Vector3(3.0, 0.0, -4.0))
+		downstream.barrel_exploded.connect(func(ctx, _body): downstream_blasts.append(ctx))
 	for body in [native_barrel, wave_barrel]:
 		body.set_physics_process(false)
 	var driver := _spawn_review_crate(world, center + Vector3.LEFT * 2.0)
 	var blasts: Array[PhysicsEventContext] = []
+	var boosts: Array[Dictionary] = []
 	var order: Array[String] = []
 	var native_id := PhysicsEventGate.stable_id(native_barrel)
 	ball.effect_queue.wave_processed.connect(func(ctx): order.append("wave:" + ctx.entity_id))
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "barrel" and receipt.get("applied_delta_v", 0.0) > 0.0:
+			boosts.append(receipt))
 	wave_barrel.barrel_exploded.connect(func(ctx, _body):
 		blasts.append(ctx)
 		order.append("blast:round-target")
-		native_barrel.queue_free())
+		if not next_round_relay:
+			native_barrel.queue_free())
 	await scene_tree.physics_frame
 	var root := ball.make_event_context()
 	root.root_event_id = "fixture:native-next-round"
@@ -864,16 +877,32 @@ func test_native_barrel_wave_starts_next_round() -> void:
 	var unowned := PhysicsEventContext.new()
 	unowned.clear_player_ownership()
 	unowned.entity_id = "fixture:original-wave"
+	var wave_center := wave_barrel.global_position if next_round_relay else center + Vector3.RIGHT * 2.0
+	if native_first and next_round_relay:
+		native_barrel._physics_process(0.0)
 	ball.effect_queue.enqueue_wave({"source_id": "barrel", "event_context": unowned,
-		"position": center + Vector3.RIGHT * 2.0, "radius": 2.5, "impulse_ns": 30.0})
+		"position": wave_center, "radius": 2.5, "impulse_ns": 30.0})
+	if native_first:
+		if not next_round_relay:
+			native_barrel._physics_process(0.0)
+		assert_true(native_barrel.is_detonated, "This order runs the native barrel callback before the effects queue")
 	ball.resolve_effects()
-	assert_true(native_barrel.is_detonated, "The original wave discovers a real native hit on the first barrel")
+	if next_round_relay and not native_first:
+		native_barrel._physics_process(0.0)
+		ball.resolve_effects()
+	assert_true(native_barrel.is_detonated, "The first barrel settles its real native hit in either callback order")
 	assert_eq(blasts.size(), 1, "The other barrel detonates once from the original round")
 	if blasts.size() == 1:
-		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "A wave emitted during collection cannot steal a pending detonation from the current round")
-	assert_true(native_barrel.is_queued_for_deletion(), "The spent native barrel retires before the next round processes")
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "A same-step native wave cannot steal a pending detonation from the opening round")
+	if not next_round_relay:
+		assert_true(native_barrel.is_queued_for_deletion(), "The spent native barrel retires before the next round processes")
 	assert_eq(order.count("wave:" + native_id), 1, "The committed native blast survives retirement between rounds")
 	assert_gt(order.find("wave:" + native_id), order.find("blast:round-target"), "The new native barrel wave processes only after the current round commits")
+	if next_round_relay:
+		assert_eq(downstream_blasts.size(), 1, "Both successor waves compete for one downstream detonation")
+		if downstream_blasts.size() == 1:
+			assert_eq(downstream_blasts[0].root_event_id, root.root_event_id, "The native wave participates in the next round even outside the opening wave radius")
+	assert_eq(boosts.size(), 2 if next_round_relay else 1, "Only the expected barrels grant a boost, regardless of callback order")
 	await _clean_up(world)
 
 

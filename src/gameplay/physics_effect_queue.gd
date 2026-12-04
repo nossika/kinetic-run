@@ -7,6 +7,9 @@ var processed_waves := 0
 var queue_peak := 0
 var radius_clips := 0
 var _waves_this_step := 0
+var _wave_round := 0
+var _wave_sequence := 0
+var _settling_waves := false
 var _tick := -1
 var _step_applied := 0.0
 var _forward: Array[Dictionary] = []
@@ -18,6 +21,7 @@ func begin_step(tick: int) -> void:
 		_tick = tick
 		_step_applied = 0.0
 		_waves_this_step = 0
+		_wave_round = 0
 
 func enqueue(intent: Dictionary) -> void:
 	var pending := intent.duplicate()
@@ -32,12 +36,15 @@ func enqueue(intent: Dictionary) -> void:
 	elif String(pending.get("kind", "")) == "wave":
 		enqueue_wave(pending)
 
-func enqueue_wave(intent: Dictionary) -> void:
+func enqueue_wave(intent: Dictionary, native_blast_tick: int = -1) -> void:
 	var pending := intent.duplicate()
 	if pending.get("event_context") is PhysicsEventContext:
 		pending.event_context = pending.event_context.copy_context()
 	if pending.get("kind", "wave") == "wave" and targets_provider.is_valid():
 		pending["targets"] = _snapshot_targets(targets_provider.call())
+	_wave_sequence += 1
+	pending["wave_sequence"] = _wave_sequence
+	pending["native_blast_tick"] = native_blast_tick
 	_waves.append(pending)
 	queue_peak = maxi(queue_peak, _waves.size())
 
@@ -45,6 +52,14 @@ func pending_count() -> int:
 	return _waves.size()
 
 func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budget: int = 64) -> void:
+	if _settling_waves:
+		return
+	_settling_waves = true
+	if _wave_round == 0 and not _waves.is_empty() and _waves_this_step < budget:
+		# Collect native successors even when the opening wave misses their barrels.
+		for entity in active_entities:
+			if is_instance_valid(entity) and entity is ExplosiveBarrel and not entity.is_queued_for_deletion():
+				(entity as ExplosiveBarrel)._flush_native_impacts()
 	while not _waves.is_empty() and _waves_this_step < budget:
 		var barrel_hits := {}
 		_collect_wave_round(active_entities, budget, barrel_hits)
@@ -56,14 +71,22 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 			var barrel := pending.node.get_ref() as ExplosiveBarrel
 			if is_instance_valid(barrel) and not barrel.is_queued_for_deletion():
 				barrel.settle_shockwaves(pending.hits)
+		_wave_round += 1
+	_settling_waves = false
 
 func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hits: Dictionary) -> void:
-	# Native contacts may emit waves while collecting. Do not admit them to this round.
-	var round_count := mini(_waves.size(), budget - _waves_this_step)
-	for _index in range(round_count):
-		if _waves.is_empty():
+	var cutoff := _wave_sequence
+	var index := 0
+	while index < _waves.size() and _waves_this_step < budget:
+		var intent := _waves[index]
+		# Effects generated during collection belong to the next round.
+		if intent.wave_sequence > cutoff:
 			break
-		var intent: Dictionary = _waves.pop_front()
+		# Native blasts are successors of this step, even if their callbacks already ran.
+		if _wave_round == 0 and intent.native_blast_tick >= 0 and intent.native_blast_tick == _tick:
+			index += 1
+			continue
+		_waves.remove_at(index)
 		_waves_this_step += 1
 		var ctx: PhysicsEventContext = intent.get("event_context", PhysicsEventContext.new())
 		if intent.get("kind", "wave") == "contact":

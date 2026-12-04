@@ -572,7 +572,8 @@ func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -
 		if not player_owned:
 			blast.clear_player_ownership()
 		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel",
-			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": blast})
+			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": blast},
+			source.native_blast_tick)
 
 
 func _spawn_vfx_ring(origin: Vector3, max_radius: float) -> void:
