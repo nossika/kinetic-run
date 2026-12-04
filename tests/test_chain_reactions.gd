@@ -29,6 +29,12 @@ func run() -> void:
 	await test_barrel_settlement_uses_solver_speed(true)
 	await test_barrel_settlement_freezes_provenance(false)
 	await test_barrel_settlement_freezes_provenance(true)
+	await test_barrel_settlement_freezes_provenance(false, "wave")
+	await test_barrel_settlement_freezes_provenance(true, "wave")
+	await test_barrel_settlement_freezes_provenance(false, "abyss")
+	await test_barrel_settlement_freezes_provenance(true, "abyss")
+	await test_barrel_wave_candidates_prefer_player(false)
+	await test_barrel_wave_candidates_prefer_player(true)
 	await test_direct_player_keeps_barrel_boost()
 	await test_unowned_barrel_only_clears()
 	await test_unsampled_environment_relay_only_clears()
@@ -721,22 +727,28 @@ func test_barrel_settlement_uses_solver_speed(driver_first: bool) -> void:
 	await _clean_up(world)
 
 
-func test_barrel_settlement_freezes_provenance(source_first: bool) -> void:
+func test_barrel_settlement_freezes_provenance(source_first: bool, competitor: String = "") -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	ball.set_physics_process(false)
 	var origin := Vector3(30, 12, 0)
+	if competitor == "abyss":
+		origin = world.track_generator.track_local_to_world(Vector3(30, ExplosiveBarrel.ABYSS_LOCAL_Y - 0.1, 0))
 	_place_ball(ball, origin + Vector3.FORWARD * 4.0)
 	var source := _spawn_review_barrel(world, origin)
 	var target := _spawn_review_barrel(world, origin + Vector3.RIGHT * 1.12)
 	var blasts: Dictionary = {}
 	var receipts: Array[Dictionary] = []
 	var normalized: Array[PhysicsEventContext] = []
+	var waves: Array[String] = []
 	for barrel in [source, target]:
 		barrel.set_physics_process(false)
 		barrel.barrel_exploded.connect(func(ctx, body): blasts[body.get_instance_id()] = ctx)
+		if competitor == "abyss":
+			assert_lt(barrel.position.y, ExplosiveBarrel.ABYSS_LOCAL_Y, "Both barrels are ready for abyss recycling this step")
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
 	ball.normalized_event.connect(func(ctx): normalized.append(ctx))
+	ball.effect_queue.wave_processed.connect(func(ctx): waves.append(ctx.entity_id))
 	await scene_tree.physics_frame
 	var root := ball.make_event_context()
 	root.root_event_id = "fixture:incoming-barrel"
@@ -756,8 +768,19 @@ func test_barrel_settlement_freezes_provenance(source_first: bool) -> void:
 			assert_gt(PhysicsEventGate.rigid_impact_speed(body, other, impact.impulse), ExplosiveBarrel.RB_IMPACT_SPEED_THRESHOLD,
 				"Both barrel impacts qualify before settlement")
 	var falloff := clampf(1.0 - ball.global_position.distance_to(target.global_position) / (ExplosiveBarrel.BLAST_RADIUS * 1.25), 0.35, 1.0)
+	if competitor == "wave":
+		var unowned := PhysicsEventContext.new()
+		unowned.clear_player_ownership()
+		unowned.entity_id = "fixture:competing-wave"
+		ball.effect_queue.enqueue_wave({"source_id": "barrel", "event_context": unowned,
+			"position": target.global_position + Vector3.BACK * 2.0, "radius": 4.0, "impulse_ns": 30.0})
+		if not source_first:
+			ball.resolve_effects()
 	for barrel in ([source, target] if source_first else [target, source]):
-		barrel._flush_native_impacts()
+		if competitor == "abyss":
+			barrel._physics_process(0.0)
+		else:
+			barrel._flush_native_impacts()
 	assert_eq(blasts.size(), 2, "Both barrels detonate in either settlement order")
 	if blasts.has(source.get_instance_id()) and blasts.has(target.get_instance_id()):
 		assert_false(PhysicsEventGate.has_player_owner(blasts[source.get_instance_id()]), "The stationary target does not supply a reverse player root")
@@ -770,6 +793,41 @@ func test_barrel_settlement_freezes_provenance(source_first: bool) -> void:
 		assert_approx(boosts[0].applied_delta_v, ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * falloff, 0.001,
 			"Either order applies the same downstream barrel boost")
 	assert_eq(normalized.size(), 0, "The pair does not create an extra player smash")
+	if competitor == "wave":
+		assert_eq(waves.count("fixture:competing-wave"), 1, "The competing unowned wave is processed in the contact step")
+	if competitor == "abyss":
+		for barrel in [source, target]:
+			assert_eq(waves.count(PhysicsEventGate.stable_id(barrel)), 1, "Each abyss barrel emits one clearing wave before it is recycled")
+		await scene_tree.physics_frame
+		assert_false(is_instance_valid(source) or is_instance_valid(target), "Both barrels are recycled after settling the step")
+	await _clean_up(world)
+
+
+func test_barrel_wave_candidates_prefer_player(player_first: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.FORWARD * 4.0)
+	var barrel := _spawn_review_barrel(world, origin)
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	var environment := PhysicsEventContext.new()
+	environment.clear_player_ownership()
+	var player := ball.make_event_context()
+	player.owner = weakref(ball)
+	player.root_event_id = "fixture:incoming-wave"
+	for ctx in ([player, environment] if player_first else [environment, player]):
+		ball.effect_queue.enqueue_wave({"source_id": "barrel", "event_context": ctx,
+			"position": origin + Vector3.BACK * 2.0, "radius": 4.0, "impulse_ns": 30.0})
+	ball.resolve_effects()
+	assert_eq(blasts.size(), 1, "Simultaneous ordinary waves detonate the barrel once")
+	if blasts.size() == 1:
+		assert_eq(blasts[0].root_event_id, player.root_event_id, "The confirmed wave root wins regardless of queue order")
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(),
+		1, "Competing ordinary waves grant exactly one legal boost")
 	await _clean_up(world)
 
 

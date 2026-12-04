@@ -46,6 +46,19 @@ func pending_count() -> int:
 
 func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budget: int = 64) -> void:
 	while not _waves.is_empty() and _waves_this_step < budget:
+		var barrel_hits := {}
+		_collect_wave_round(active_entities, budget, barrel_hits)
+		# Waves emitted by these explosions form the next causal round.
+		var ids := barrel_hits.keys()
+		ids.sort()
+		for id in ids:
+			var pending: Dictionary = barrel_hits[id]
+			var barrel := pending.node.get_ref() as ExplosiveBarrel
+			if is_instance_valid(barrel) and not barrel.is_queued_for_deletion():
+				barrel.settle_shockwaves(pending.hits)
+
+func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hits: Dictionary) -> void:
+	while not _waves.is_empty() and _waves_this_step < budget:
 		var intent: Dictionary = _waves.pop_front()
 		_waves_this_step += 1
 		var ctx: PhysicsEventContext = intent.get("event_context", PhysicsEventContext.new())
@@ -87,7 +100,13 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 				continue
 			var target_ctx := ctx.copy_context()
 			target_ctx.target_position_snapshot = target.position
-			entity.apply_shockwave(target_ctx, ctx.wave_impulse)
+			if entity is ExplosiveBarrel:
+				var hit := (entity as ExplosiveBarrel).collect_shockwave(target_ctx, ctx.wave_impulse)
+				if not hit.is_empty():
+					var pending: Dictionary = barrel_hits.get_or_add(target.id, {"node": target.node, "hits": []})
+					pending.hits.append(hit)
+			else:
+				entity.apply_shockwave(target_ctx, ctx.wave_impulse)
 
 func _snapshot_targets(entities: Array) -> Array:
 	var targets: Array = []

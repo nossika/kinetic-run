@@ -95,14 +95,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if not is_detonated and contact_monitor:
-		_flush_native_impacts()
+	_flush_native_impacts()
 	_saved_linear_velocity = linear_velocity
 	if get_parent() is Node3D and position.y < ABYSS_LOCAL_Y:
-		queue_free()
+		# Keep this step's source and target alive through contact and wave settlement.
+		queue_free.call_deferred()
 
 
 func _flush_native_impacts() -> void:
+	if is_detonated or not contact_monitor:
+		return
 	PhysicsEventGate.settle_environment_contacts()
 	var player_hit := PhysicsEventGate.player_impact(get_instance_id())
 	if player_hit != null and PhysicsEventGate.has_player_owner(player_hit):
@@ -236,19 +238,62 @@ func apply_burst_push(event: PhysicsEventContext, impulse: Vector3) -> void:
 
 
 func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
-	var origin := event.world_pos
-	var radius := event.wave_radius
-	var self_pos: Vector3 = event.target_position_snapshot if event.target_position_snapshot is Vector3 else (global_position if is_inside_tree() else position)
-	var dist := self_pos.distance_to(origin)
-	if not is_detonated:
-		if dist <= radius and force >= 8.0:
-			detonate(event)
-		return
+	var hit := collect_shockwave(event, force)
+	if not hit.is_empty():
+		settle_shockwaves([hit])
 
-	if dist <= 0.25 or dist > radius or force < 4.0:
+
+func collect_shockwave(event: PhysicsEventContext, force: float) -> Dictionary:
+	var self_pos: Vector3 = event.target_position_snapshot if event.target_position_snapshot is Vector3 \
+		else (global_position if is_inside_tree() else position)
+	var dist := self_pos.distance_to(event.world_pos)
+	if dist > event.wave_radius or force < 4.0:
+		return {}
+	# Native contacts are already known for this step and outrank every wave.
+	_flush_native_impacts()
+	if is_detonated:
+		_push_from_shockwave(event, force, self_pos, dist)
+		return {}
+	return {"event": event.copy_context(), "force": force, "position": self_pos, "distance": dist}
+
+
+func settle_shockwaves(hits: Array) -> void:
+	if hits.is_empty():
 		return
-	var falloff := clampf(1.0 - dist / maxf(0.001, radius), 0.0, 1.0)
-	var radial := self_pos - origin
+	hits.sort_custom(_wave_precedes)
+	if not is_detonated:
+		if hits[0].force < 8.0:
+			return
+		detonate(hits.pop_front().event)
+	for hit in hits:
+		_push_from_shockwave(hit.event, hit.force, hit.position, hit.distance)
+
+
+func _wave_precedes(a: Dictionary, b: Dictionary) -> bool:
+	var a_event: PhysicsEventContext = a.event
+	var b_event: PhysicsEventContext = b.event
+	var a_priority := (2 if a.force >= 8.0 else 0) + int(PhysicsEventGate.has_player_owner(a_event))
+	var b_priority := (2 if b.force >= 8.0 else 0) + int(PhysicsEventGate.has_player_owner(b_event))
+	if a_priority != b_priority:
+		return a_priority > b_priority
+	if a.force != b.force:
+		return a.force > b.force
+	if a_event.entity_id != b_event.entity_id:
+		return a_event.entity_id < b_event.entity_id
+	if a_event.root_event_id != b_event.root_event_id:
+		return a_event.root_event_id < b_event.root_event_id
+	if a_event.world_pos != b_event.world_pos:
+		return a_event.world_pos < b_event.world_pos
+	if a_event.wave_radius != b_event.wave_radius:
+		return a_event.wave_radius < b_event.wave_radius
+	return (a.position as Vector3) < (b.position as Vector3)
+
+
+func _push_from_shockwave(event: PhysicsEventContext, force: float, self_pos: Vector3, dist: float) -> void:
+	if dist <= 0.25:
+		return
+	var falloff := clampf(1.0 - dist / maxf(0.001, event.wave_radius), 0.0, 1.0)
+	var radial := self_pos - event.world_pos
 	radial.y = 0.0
 	var dir := radial.normalized() if radial.length_squared() > 0.001 else Vector3(0.25, 0.0, -1.0).normalized()
 	var up_dir := global_transform.basis.y.normalized() if is_inside_tree() else Vector3.UP
