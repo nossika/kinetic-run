@@ -16,6 +16,8 @@ func run() -> void:
 	await test_burst_barrel_ownership(false, false, true)
 	await test_wind_knockdown_hits_barrel()
 	await test_wind_driven_barrel_clears_without_boost()
+	await test_wind_driven_barrel_clears_without_boost(true)
+	await test_player_debris_takes_over_marked_monster()
 	await test_same_step_environment_knockdown_hits_barrel()
 	await test_same_step_knockdown_reaches_passive_player()
 	await test_same_step_barrel_relay(false)
@@ -543,15 +545,15 @@ func test_direct_player_keeps_barrel_boost() -> void:
 	await _clean_up(world)
 
 
-func test_wind_driven_barrel_clears_without_boost() -> void:
+func test_wind_driven_barrel_clears_without_boost(drive_crate: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	var origin := Vector3(30, 12, 0)
 	_place_ball(ball, origin + Vector3(2.0, 0.0, -3.2))
-	var barrel := _spawn_review_barrel(world, origin)
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * (3.0 if drive_crate else 0.0))
 	var crate := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
 	world.track_generator._spawn_entity(crate)
-	crate.global_position = origin + Vector3.RIGHT * 3.0
+	crate.global_position = origin + Vector3.RIGHT * (0.0 if drive_crate else 3.0)
 	crate.gravity_scale = 0.0
 	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(3.0, 3.0, 1.5), "cross_right", 90.0)
 	world.track_generator._spawn_entity(wind)
@@ -565,21 +567,83 @@ func test_wind_driven_barrel_clears_without_boost() -> void:
 	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
 	var peak_incoming := 0.0
+	var source: RigidBody3D = crate if drive_crate else barrel
 	for frame in range(40):
 		await scene_tree.physics_frame
 		if not blasts.is_empty():
 			break
-		peak_incoming = maxf(peak_incoming, barrel.linear_velocity.x)
-	assert_gt(peak_incoming, 3.0, "Wind alone drives the barrel toward the crate")
-	assert_true(hits.has(crate), "Jolt reports the wind-driven barrel hitting the crate")
+		peak_incoming = maxf(peak_incoming, source.linear_velocity.x)
+	assert_gt(peak_incoming, 3.0, "Wind alone drives the impact source")
+	assert_true(hits.has(crate), "Jolt reports a barrel-crate collision driven by wind")
 	assert_eq(blasts.size(), 1, "The wind-driven collision detonates once and clears the obstacle")
-	assert_gt(crate.linear_velocity.x, 1.0, "The crate receives mechanical clearing momentum")
+	assert_gt(absf(crate.linear_velocity.x), 1.0, "The crate keeps mechanical clearing momentum")
 	if not blasts.is_empty():
 		assert_lt(ball.global_position.distance_to(blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The stationary player is within barrel boost range")
 		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "Wind provenance survives the real barrel collision")
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 0, "Wind clearing does not add scripted player propulsion")
 	assert_eq(rewards.size(), 0, "Wind clearing grants no player reward")
+	await _clean_up(world)
+
+
+func test_player_debris_takes_over_marked_monster() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3(2.0, 0.0, -3.2))
+	var debris := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(debris)
+	debris.global_position = center + Vector3.LEFT * 2.5
+	debris.gravity_scale = 0.0
+	var monster := KnockdownProbe.new()
+	monster.set_meta("entity_id", "fixture:marked-monster")
+	world.track_generator._spawn_entity(monster)
+	monster.global_position = center
+	monster.configure({"patrol_origin": monster.position})
+	var barrel := _spawn_review_barrel(world, center + Vector3.RIGHT * 3.7)
+	debris.add_collision_exception_with(barrel)
+	barrel.add_collision_exception_with(debris)
+	monster.ram = debris
+	monster.barrel = barrel
+	var blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	PhysicsEventGate.apply_wave_impulse(monster, environmental, Vector3.RIGHT * 0.1)
+	await scene_tree.physics_frame
+	assert_true(PhysicsEventGate.has_environment_motion(monster) and monster.is_patrolling, "A weak environment push marks but does not dislodge the monster")
+	var player_root := ball.make_event_context()
+	player_root.speed = 18.0
+	player_root.root_event_id = "fixture:debris-to-marked-monster"
+	ball.claim_entity_motion(debris, player_root)
+	debris.linear_velocity = Vector3.RIGHT * 18.0
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if monster.is_dislodged:
+			break
+	assert_gt(monster.ram_tick, -1, "Jolt samples independent player debris hitting the monster")
+	var fuse_origin := monster.fuse.copy_origin()
+	assert_true(fuse_origin != null and fuse_origin.root_event_id == player_root.root_event_id, "The native knockdown arms the fuse with the player's root")
+	var motion_root := PhysicsEventGate.motion_context(monster)
+	assert_true(motion_root != null and motion_root.root_event_id == player_root.root_event_id, "The monster's solved motion inherits the same player root")
+	assert_false(PhysicsEventGate.has_environment_motion(monster), "The old environment motion does not override the new incoming source")
+	monster.gravity_scale = 0.0
+	for frame in range(32):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_gt(monster.barrel_tick, monster.ram_tick, "A later real monster-barrel contact triggers the blast")
+	assert_eq(blasts.size(), 1, "The monster detonates the barrel once")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].root_event_id, player_root.root_event_id, "The barrel inherits the monster's current player root")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The legitimate player relay yields exactly one barrel boost")
+	assert_false(rewards.any(func(ctx): return ctx.entity_id == PhysicsEventGate.stable_id(monster)), "The motion takeover does not retroactively reward the historic environment displacement")
 	await _clean_up(world)
 
 

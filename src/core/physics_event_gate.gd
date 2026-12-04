@@ -11,6 +11,7 @@ static var _contact_bodies: Dictionary = {}
 static var _contact_receivers: Dictionary = {}
 static var _contact_motion: Dictionary = {}
 static var _contact_knockdowns: Dictionary = {}
+static var _debris_knockdown_origins: Dictionary = {}
 static var _player_impacts: Dictionary = {}
 static var _contacts_settled := false
 
@@ -171,6 +172,7 @@ static func _begin_contact_step() -> void:
 		_contact_receivers.clear()
 		_contact_motion.clear()
 		_contact_knockdowns.clear()
+		_debris_knockdown_origins.clear()
 		_player_impacts.clear()
 		_contacts_settled = false
 
@@ -229,6 +231,11 @@ static func collect_knockdown(entity: RigidBody3D, source: Node = null) -> void:
 	_contact_bodies[id] = weakref(entity)
 	_contact_knockdowns[id] = source.get_instance_id() if source != null else 0
 
+static func debris_knockdown_origin(entity: RigidBody3D) -> PhysicsEventContext:
+	if _contact_tick != Engine.get_physics_frames():
+		return null
+	return _debris_knockdown_origins.get(entity.get_instance_id())
+
 static func _incoming_player_root(source_id: int, target_id: int) -> PhysicsEventContext:
 	var motion: Dictionary = _contact_motion.get(source_id, {})
 	var root: PhysicsEventContext = motion.get("root")
@@ -279,7 +286,8 @@ static func settle_environment_contacts() -> void:
 		if source == null:
 			continue
 		for receiver in _contact_receivers[id]:
-			if environment_hits.has(receiver) or not _contact_motion.get(receiver, {}).get("report_derived", false):
+			var debris_knockdown: bool = _contact_knockdowns.get(receiver, 0) == id and not has_player_knockdown(receiver)
+			if environment_hits.has(receiver) or (not debris_knockdown and not _contact_motion.get(receiver, {}).get("report_derived", false)):
 				continue
 			var body := _live_contact_body(receiver)
 			if body == null:
@@ -287,6 +295,8 @@ static func settle_environment_contacts() -> void:
 			var origin := rigid_contact_context(body, source)
 			if origin != null and has_player_owner(origin):
 				var impulse: Vector3 = _contact_receivers[id][receiver]
+				if debris_knockdown:
+					_debris_knockdown_origins[receiver] = origin
 				var previous: Dictionary = player_hits.get(receiver, {})
 				var strength := impulse.length_squared()
 				if previous.is_empty() or strength > previous.strength \
@@ -327,6 +337,11 @@ static func apply_wave_impulse(entity: RigidBody3D, ctx: PhysicsEventContext, im
 	if ctx.source_kind == "environment" and not entity.freeze and impulse.length_squared() > 0.000001:
 		record_environment_motion(entity)
 	entity.apply_impulse(impulse, offset)
+
+static func apply_environment_force(entity: RigidBody3D, force: Vector3) -> void:
+	if not entity.freeze and force.length_squared() > 0.0:
+		record_environment_motion(entity)
+		entity.apply_central_force(force)
 
 static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: RigidBody3D) -> void:
 	advance_environment_motion(entity, state)

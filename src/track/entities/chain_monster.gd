@@ -147,9 +147,8 @@ func _physics_process(delta: float) -> void:
 		elif _environment_hit != null:
 			var hit := _environment_hit
 			PhysicsEventGate.settle_environment_contacts()
-			var source := _environment_hit_source.get_ref() as RigidBody3D
-			var origin := PhysicsEventGate.rigid_contact_context(self, source) if is_instance_valid(source) else null
-			if origin != null and PhysicsEventGate.has_player_owner(origin):
+			var origin := PhysicsEventGate.debris_knockdown_origin(self)
+			if origin != null:
 				hit = origin.copy_context()
 				hit.source_kind = "derived"
 				hit.physics_tick = _environment_hit.physics_tick
@@ -157,9 +156,7 @@ func _physics_process(delta: float) -> void:
 				hit.target_position_snapshot = _environment_hit.target_position_snapshot
 			else:
 				hit.clear_player_ownership()
-			var dv := _environment_impulse / mass
-			if _knock_down(hit):
-				_notify_derived_displacement(hit, dv)
+			_knock_down(hit)
 		elif _has_field_knockdown():
 			_knock_down(_make_environment_context())
 		else:

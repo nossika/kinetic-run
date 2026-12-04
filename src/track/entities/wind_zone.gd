@@ -299,15 +299,10 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var crate := rb as CrateObstacle
 		var area_c := 0.90 if crate.weight_tier == "light" else 1.05
 		var f_crate := wind_force_newtons * area_c * rel_factor
-		if crate.weight_tier == "light" and f_crate >= 9.5:
-			if not crate.is_dislodged:
-				crate.set_meta("environment_displacement_tick", Engine.get_physics_frames())
+		var unlock_force := 9.5 if crate.weight_tier == "light" else 34.0
+		if f_crate >= unlock_force:
 			crate.dislodge()
-		elif crate.weight_tier == "medium" and f_crate >= 34.0:
-			if not crate.is_dislodged:
-				crate.set_meta("environment_displacement_tick", Engine.get_physics_frames())
-			crate.dislodge()
-		crate.apply_central_force(w_world * f_crate)
+		PhysicsEventGate.apply_environment_force(crate, w_world * f_crate)
 		return
 
 	if rb is ExplosiveBarrel:
@@ -317,9 +312,9 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		if barrel.is_detonated:
 			if f_barrel >= 8.0:
 				barrel.sleeping = false
-		elif f_barrel > 0.0:
-			PhysicsEventGate.record_environment_motion(barrel)
-		barrel.apply_central_force(w_world * f_barrel)
+			barrel.apply_central_force(w_world * f_barrel)
+		else:
+			PhysicsEventGate.apply_environment_force(barrel, w_world * f_barrel)
 		return
 
 	# ShieldBrute (20kg) and any generic RigidBody3D receive pure Newtonian force indiscriminately
