@@ -25,6 +25,8 @@ func run() -> void:
 	await test_same_step_knockdown_reaches_passive_player()
 	await test_same_step_barrel_relay(false)
 	await test_same_step_barrel_relay(true)
+	await test_barrel_settlement_uses_solver_speed(false)
+	await test_barrel_settlement_uses_solver_speed(true)
 	await test_direct_player_keeps_barrel_boost()
 	await test_unowned_barrel_only_clears()
 	await test_unsampled_environment_relay_only_clears()
@@ -670,6 +672,53 @@ func test_same_step_barrel_relay(reverse_insertion: bool) -> void:
 	await _clean_up(world)
 
 
+func test_barrel_settlement_uses_solver_speed(driver_first: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.FORWARD * 4.0)
+	var driver := _spawn_review_barrel(world, origin)
+	var neighbor := _spawn_review_barrel(world, origin + Vector3.RIGHT * 1.045)
+	for body in [driver, neighbor]:
+		body.set_physics_process(false)
+		body.physics_material_override.bounce = 0.0
+	var ram := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(ram)
+	ram.gravity_scale = 0.0
+	ram.global_position = origin + Vector3.BACK * 1.13
+	ram.physics_material_override.bounce = 0.0
+	await scene_tree.physics_frame
+	# The neighbor only receives a gentle nudge. A separate hit qualifies the driver.
+	neighbor.linear_velocity = Vector3.LEFT * 1.5
+	ram.linear_velocity = Vector3.FORWARD * 4.1
+	for _frame in range(8):
+		await scene_tree.physics_frame
+		if driver._native_impacts.has(ram.get_instance_id()) and neighbor._native_impacts.has(driver.get_instance_id()):
+			break
+	assert_eq(driver._native_impact_tick, Engine.get_physics_frames(), "The fixture settles the current Jolt step")
+	assert_true(driver._native_impacts.has(ram.get_instance_id()), "Jolt samples the driver's harder hit")
+	assert_true(neighbor._native_impacts.has(driver.get_instance_id()), "Jolt samples the gentle barrel contact in the same step")
+	var gentle_impulse := Vector3.ZERO
+	var gentle_speed := 0.0
+	if neighbor._native_impacts.has(driver.get_instance_id()):
+		gentle_impulse = neighbor._native_impacts[driver.get_instance_id()].impulse
+		gentle_speed = PhysicsEventGate.rigid_impact_speed(neighbor, driver, gentle_impulse)
+		assert_lt(gentle_speed, ExplosiveBarrel.RB_IMPACT_SPEED_THRESHOLD,
+			"The neighbor's actual Jolt impact is below the gate")
+	if driver_first:
+		driver._flush_native_impacts()
+		neighbor._flush_native_impacts()
+	else:
+		neighbor._flush_native_impacts()
+		driver._flush_native_impacts()
+	assert_true(driver.is_detonated, "The driver still detonates from the qualifying Jolt hit")
+	assert_false(neighbor.is_detonated, "The driver's scripted launch is not a qualifying impact, regardless of settlement order")
+	assert_approx(PhysicsEventGate.rigid_impact_speed(neighbor, driver, gentle_impulse), gentle_speed, 0.0001,
+		"The same impact speed is observable after the launch rewrites the driver velocity")
+	await _clean_up(world)
+
+
 func test_direct_player_keeps_barrel_boost() -> void:
 	var world := _make_world()
 	var ball := world.player_ball
@@ -1249,6 +1298,20 @@ func test_corner_crossing_samples() -> void:
 	ball._solver_support_exit = PlayerBall3D.SupportExit.PASSIVE
 	assert_false(ball._sample_support_exit(weakref(deck), 0, past_end, Vector3.UP, Vector3.ZERO, new_axis * 5.0),
 		"The new active exit replaces the previously passive exit")
+	ball._solver_support = weakref(deck)
+	ball._solver_support_shape = 0
+	ball._solver_support_center = from_side
+	ball._solver_support_exit = PlayerBall3D.SupportExit.PASSIVE
+	var inside_far_edge := shape.to_global(Vector3(-0.999995, 0.5, 0.9))
+	assert_eq(ball._support_exit_axis(shape, from_side, inside_far_edge, Vector3.UP), Vector3.ZERO,
+		"Crossing the inset but ending inside the actual footprint only confirms re-entry")
+	ball._sample_support_exit(weakref(deck), 0, inside_far_edge, Vector3.UP, Vector3.ZERO, -shape.global_basis.x * 5.0)
+	assert_eq(ball._solver_support_exit, PlayerBall3D.SupportExit.INSIDE, "The sample clears the prior exit without recording a new one")
+	ball._solver_support = null
+	var past_far_end := shape.to_global(Vector3(-0.999995, 0.5, 1.15))
+	var passive_exit := shape.global_basis.z * 5.0
+	assert_true(ball._sample_support_exit(weakref(deck), 0, past_far_end, Vector3.UP, passive_exit, passive_exit),
+		"The next sample crosses only the real end edge and classifies its new passive motion")
 	await _clean_up(world)
 
 
@@ -1271,7 +1334,7 @@ func test_lingering_support_preserves_exit_provenance() -> void:
 	ball.apply_passive_force(Vector3.RIGHT * (2.5 * ball.mass * 60.0), 1.0 / 60.0)
 	for _frame in range(12):
 		await scene_tree.physics_frame
-		if ball._solver_support_exit != PlayerBall3D.SupportExit.NONE:
+		if ball._solver_support_exit == PlayerBall3D.SupportExit.PASSIVE:
 			break
 	assert_true(ball._solver_support != null and ball._solver_support_exit == PlayerBall3D.SupportExit.PASSIVE, "Jolt still supports the ball after it has crossed by wind")
 	assert_gt(ball.global_position.x - at.x, 1.0, "The environmental crossing has already happened")

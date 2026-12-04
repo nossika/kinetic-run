@@ -10,6 +10,7 @@ static var _contact_tick := -1
 static var _contact_bodies: Dictionary = {}
 static var _contact_receivers: Dictionary = {}
 static var _contact_motion: Dictionary = {}
+static var _observed_contact_sources: Dictionary = {}
 static var _contact_knockdowns: Dictionary = {}
 static var _debris_knockdown_origins: Dictionary = {}
 static var _player_impacts: Dictionary = {}
@@ -173,6 +174,7 @@ static func _begin_contact_step() -> void:
 		_contact_bodies.clear()
 		_contact_receivers.clear()
 		_contact_motion.clear()
+		_observed_contact_sources.clear()
 		_contact_knockdowns.clear()
 		_debris_knockdown_origins.clear()
 		_player_impacts.clear()
@@ -219,6 +221,9 @@ static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D,
 	var target_id := entity.get_instance_id()
 	_contact_bodies[source_id] = weakref(other)
 	_contact_bodies[target_id] = weakref(entity)
+	if not _observed_contact_sources.has(source_id):
+		# Plain RigidBody3D sources do not publish their own solver snapshot.
+		_observed_contact_sources[source_id] = {"post_velocity": other.linear_velocity, "mass": other.mass}
 	if not _contact_receivers.has(source_id):
 		_contact_receivers[source_id] = {}
 	var contacts: Dictionary = _contact_receivers[source_id]
@@ -226,9 +231,10 @@ static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D,
 
 static func snapshot_contact_motion(entity: RigidBody3D, state: PhysicsDirectBodyState3D, total_impulse: Vector3, report_derived: bool = false) -> void:
 	_begin_contact_step()
-	var pre_velocity := state.linear_velocity - total_impulse / maxf(0.05, entity.mass)
+	var post_velocity := state.linear_velocity
 	_contact_motion[entity.get_instance_id()] = {
-		"pre_velocity": pre_velocity,
+		"pre_velocity": post_velocity - total_impulse / maxf(0.05, entity.mass),
+		"post_velocity": post_velocity,
 		"root": motion_context(entity),
 		"can_receive": not entity.freeze and _has_motion(state),
 		"report_derived": report_derived,
@@ -374,11 +380,19 @@ static func rigid_contact_context(entity: RigidBody3D, other: RigidBody3D) -> Ph
 	return null
 
 static func rigid_impact_speed(target: RigidBody3D, source: RigidBody3D, impulse_on_target: Vector3) -> float:
-	var target_pre: Vector3 = _contact_motion.get(target.get_instance_id(), {}).get(
-		"pre_velocity", target.linear_velocity - impulse_on_target / maxf(0.05, target.mass))
-	var source_pre: Vector3 = _contact_motion.get(source.get_instance_id(), {}).get(
-		"pre_velocity", source.linear_velocity + impulse_on_target / maxf(0.05, source.mass))
-	return maxf(target_pre.distance_to(source_pre), target.linear_velocity.distance_to(source.linear_velocity))
+	if _contact_tick != Engine.get_physics_frames():
+		return 0.0
+	var target_motion: Dictionary = _contact_motion.get(target.get_instance_id(), {})
+	var source_id := source.get_instance_id()
+	var source_motion: Dictionary = _contact_motion.get(source_id, _observed_contact_sources.get(source_id, {}))
+	if target_motion.is_empty() or source_motion.is_empty():
+		return 0.0
+	# Barrel settlement can rewrite velocity and mass before another body is evaluated.
+	var source_post: Vector3 = source_motion.post_velocity
+	var source_pre: Vector3 = source_motion.pre_velocity if source_motion.has("pre_velocity") \
+		else source_post + impulse_on_target / maxf(0.05, source_motion.mass)
+	return maxf((target_motion.pre_velocity as Vector3).distance_to(source_pre),
+		(target_motion.post_velocity as Vector3).distance_to(source_post))
 
 static func apply_wave_impulse(entity: RigidBody3D, ctx: PhysicsEventContext, impulse: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
 	if ctx.source_kind == "environment" and not entity.freeze and impulse.length_squared() > 0.000001:

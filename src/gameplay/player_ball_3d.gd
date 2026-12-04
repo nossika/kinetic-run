@@ -24,7 +24,7 @@ const OBSTACLE_BOUNCE_COOLDOWN: float = 0.18
 const MIN_OBSTACLE_REBOUND_DV: float = 3.2
 const MIN_RAIL_BOUNCE_DV: float = 0.75
 
-enum SupportExit { NONE, ACTIVE, PASSIVE }
+enum SupportExit { NONE, ACTIVE, PASSIVE, INSIDE }
 
 var event_gate := PhysicsEventGate.new()
 var effect_queue := PhysicsEffectQueue.new()
@@ -703,10 +703,10 @@ func _sample_support_exit(support: WeakRef, shape_index: int, center: Vector3, u
 		var owner_id := body.shape_find_owner(shape_index)
 		var shape := body.shape_owner_get_owner(owner_id) as CollisionShape3D
 		if is_instance_valid(shape) and shape.shape is BoxShape3D:
-			var crossing: Variant = _support_exit_axis(shape, from, center, up)
+			var crossing: Variant = _support_exit_axis(shape, from, center, up, origin == SupportExit.INSIDE)
 			if crossing is Vector3:
 				if crossing == Vector3.ZERO:
-					origin = SupportExit.NONE
+					origin = SupportExit.INSIDE
 				else:
 					# Keep the crossing's provenance while the solver still reports support.
 					origin = SupportExit.PASSIVE if _is_passive_exit(passive, velocity, crossing) else SupportExit.ACTIVE
@@ -715,13 +715,13 @@ func _sample_support_exit(support: WeakRef, shape_index: int, center: Vector3, u
 			return not still_supported and origin == SupportExit.PASSIVE
 	if still_supported:
 		return false
-	if origin != SupportExit.NONE:
+	if origin == SupportExit.ACTIVE or origin == SupportExit.PASSIVE:
 		return origin == SupportExit.PASSIVE
 	return _is_passive_exit(passive, velocity, passive.slide(up).normalized())
 
 
-# Null means no interior traversal; zero means the sample ends inside.
-func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up: Vector3) -> Variant:
+# Null preserves the prior sample; zero confirms re-entry without a new exit.
+func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up: Vector3, confirmed_inside: bool = false) -> Variant:
 	var start := shape.to_local(from)
 	var end := shape.to_local(to)
 	var half: Vector3 = shape.shape.size * 0.5
@@ -735,19 +735,19 @@ func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up:
 	var inside_z := _support_axis_interval(start.z, end.z, inner_z)
 	var entry := maxf(0.0, maxf(inside_x.x, inside_z.x))
 	var exit := minf(1.0, minf(inside_x.y, inside_z.y))
-	# Only an interval inside the inset rectangle can replace an earlier exit.
-	if exit <= entry + 0.000001:
+	# The inset confirms re-entry; it is not itself an exit boundary.
+	if exit <= entry + 0.000001 and not (confirmed_inside and absf(start.x) <= half.x and absf(start.z) <= half.z):
 		return null
-	var x_time := inside_x.y
-	var z_time := inside_z.y
-	# Use the actual edges for exit order when the segment reaches the outer boundary.
-	if absf(end.x) >= half.x or absf(end.z) >= half.z:
-		x_time = _support_axis_interval(start.x, end.x, half.x).y
-		z_time = _support_axis_interval(start.z, end.z, half.z).y
+	var crosses_x := absf(end.x) > half.x
+	var crosses_z := absf(end.z) > half.z
+	if not crosses_x and not crosses_z:
+		return Vector3.ZERO
+	var x_time := _support_axis_interval(start.x, end.x, half.x).y if crosses_x else INF
+	var z_time := _support_axis_interval(start.z, end.z, half.z).y if crosses_z else INF
 	var x_axis := (shape.global_basis.x * signf(end.x)).slide(up).normalized()
 	var z_axis := (shape.global_basis.z * signf(end.z)).slide(up).normalized()
 	# A simultaneous corner crossing has no first edge; use both outward normals.
-	if absf(end.x) >= half.x and absf(end.z) >= half.z and absf(x_time - z_time) <= 0.001:
+	if crosses_x and crosses_z and absf(x_time - z_time) <= 0.001:
 		return (x_axis + z_axis).normalized()
 	return x_axis if x_time < z_time else z_axis
 
