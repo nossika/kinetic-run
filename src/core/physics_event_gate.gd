@@ -2,6 +2,7 @@ class_name PhysicsEventGate
 extends RefCounted
 
 const ENVIRONMENT_MOTION := &"environment_motion_slow_time"
+const _ENVIRONMENT_MOTION_REVISION := &"environment_motion_revision"
 const MOTION_REST_S := 0.30
 const MIN_INCOMING_SPEED := 1.0
 
@@ -140,8 +141,12 @@ static func record_environment_displacement(entity: Node, tick: int) -> void:
 
 static func record_environment_motion(entity: RigidBody3D) -> void:
 	entity.set_meta(ENVIRONMENT_MOTION, 0.0)
+	entity.set_meta(_ENVIRONMENT_MOTION_REVISION, environment_motion_revision(entity) + 1)
 	entity.remove_meta("player_owned_root")
 	record_environment_displacement(entity, Engine.get_physics_frames())
+
+static func environment_motion_revision(entity: RigidBody3D) -> int:
+	return int(entity.get_meta(_ENVIRONMENT_MOTION_REVISION, 0))
 
 static func has_environment_motion(entity: RigidBody3D) -> bool:
 	return entity.has_meta(ENVIRONMENT_MOTION)
@@ -227,11 +232,12 @@ static func collect_knockdown(entity: RigidBody3D, source: Node = null) -> void:
 static func _incoming_player_root(source_id: int, target_id: int) -> PhysicsEventContext:
 	var motion: Dictionary = _contact_motion.get(source_id, {})
 	var root: PhysicsEventContext = motion.get("root")
-	if root == null:
-		return null
+	return root if root != null and _incoming_speed(source_id, target_id) >= MIN_INCOMING_SPEED else null
+
+static func _incoming_speed(source_id: int, target_id: int) -> float:
 	var impulse: Vector3 = _contact_receivers.get(source_id, {}).get(target_id, Vector3.ZERO)
-	var pre_velocity: Vector3 = motion.pre_velocity
-	return root if pre_velocity.dot(impulse.normalized()) >= MIN_INCOMING_SPEED else null
+	var pre_velocity: Vector3 = _contact_motion.get(source_id, {}).get("pre_velocity", Vector3.ZERO)
+	return pre_velocity.dot(impulse.normalized())
 
 static func settle_environment_contacts() -> void:
 	if _contacts_settled or _contact_tick != Engine.get_physics_frames():
@@ -256,8 +262,13 @@ static func settle_environment_contacts() -> void:
 			if not receiver_motion.get("can_receive", false) or _incoming_player_root(receiver, id) != null:
 				continue
 			var body := _contact_bodies[receiver].get_ref() as RigidBody3D
-			if is_instance_valid(body) and not body.is_queued_for_deletion() and not has_environment_motion(body):
+			if not is_instance_valid(body) or body.is_queued_for_deletion():
+				continue
+			var new_receiver := not has_environment_motion(body)
+			# A fresh incoming hit can supersede an older queued player contact.
+			if new_receiver or _incoming_speed(id, receiver) >= MIN_INCOMING_SPEED:
 				record_environment_motion(body)
+			if new_receiver:
 				pending.append(receiver)
 	for id in _contact_receivers:
 		var source := _live_contact_body(id)
@@ -273,7 +284,7 @@ static func settle_environment_contacts() -> void:
 			if origin != null and has_player_owner(origin):
 				var ball := origin.owner.get_ref() as PlayerBall3D
 				var impulse: Vector3 = _contact_receivers[id][receiver]
-				ball.queue_debris_contact(body, impulse / maxf(0.05, body.mass), origin)
+				ball.queue_debris_contact(body, impulse / maxf(0.05, body.mass), origin, environment_motion_revision(body))
 
 static func _live_contact_body(id: int) -> RigidBody3D:
 	var body := _contact_bodies[id].get_ref() as RigidBody3D

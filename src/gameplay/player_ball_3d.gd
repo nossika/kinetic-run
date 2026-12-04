@@ -698,8 +698,15 @@ func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
 	event_gate.claim_motion(PhysicsEventGate.stable_id(entity), ctx, event_gate.time_s)
 	entity.set_meta("player_owned_root", ctx.copy_context())
 
-func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
-	if is_respawning or _is_paused or PhysicsEventGate.has_environment_motion(entity):
+func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext, environment_revision: int = -1) -> void:
+	if is_respawning or _is_paused or origin.source_kind == "environment":
+		return
+	var confirmed_contact: bool = environment_revision >= 0 and PhysicsEventGate.has_player_owner(origin) and origin.owner.get_ref() == self
+	if confirmed_contact:
+		# The solved contact can replace earlier motion, but not a newer environment impulse.
+		if environment_revision != PhysicsEventGate.environment_motion_revision(entity):
+			return
+	elif PhysicsEventGate.has_environment_motion(entity):
 		return
 	var ctx := origin.copy_context()
 	ctx.mass = mass
@@ -712,6 +719,8 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 	ctx.target_delta_v = (velocity_change - _get_track_basis().y * velocity_change.dot(_get_track_basis().y)).length()
 	ctx.speed = minf(ctx.root_speed, ctx.target_delta_v)
 	if velocity_change.length_squared() > 0.000001:
+		if confirmed_contact:
+			entity.remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
 		claim_entity_motion(entity, ctx)
 	if entity.has_meta("environment_displacement_tick"):
 		event_gate._environment[ctx.entity_id] = int(entity.get_meta("environment_displacement_tick"))
@@ -720,11 +729,12 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 			entity.has_yielded_smash = true
 		_emit_normalized_event(event)
 
-func queue_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
+func queue_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext, environment_revision: int = -1) -> void:
 	var fact := origin.copy_context()
 	fact.physics_tick = Engine.get_physics_frames()
 	fact.target_position_snapshot = entity.global_position
-	effect_queue.enqueue_wave({"kind": "contact", "entity": weakref(entity), "dv": velocity_change, "event_context": fact})
+	effect_queue.enqueue_wave({"kind": "contact", "entity": weakref(entity), "dv": velocity_change,
+		"event_context": fact, "environment_revision": environment_revision})
 
 
 

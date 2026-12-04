@@ -53,7 +53,7 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 			var entity = intent.entity.get_ref()
 			var owner = ctx.owner.get_ref() if ctx.owner != null else null
 			if is_instance_valid(entity) and not entity.is_queued_for_deletion() and is_instance_valid(owner):
-				owner.notify_derived_impact(entity, intent.dv, ctx)
+				owner.notify_derived_impact(entity, intent.dv, ctx, int(intent.get("environment_revision", -1)))
 			else:
 				_cancelled.append({"source_id": "debris", "cancelled_reason": "recycled"})
 			continue
