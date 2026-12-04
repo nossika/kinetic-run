@@ -2,6 +2,8 @@ class_name ChainMonster
 extends RigidBody3D
 
 const PATROL_SPEED := 2.6
+const MIN_SEEDED_PATROL_HALF_RANGE := 1.0
+const MAX_SEEDED_PATROL_HALF_RANGE := 2.5
 
 var variant := "burst"
 var patrol_origin := Vector3.ZERO
@@ -20,6 +22,8 @@ var _direction := 1.0
 var _turn_warning_left := 0.0
 var _visual: Node3D
 var _configured := false
+var _explicit_patrol_range := false
+var _explicit_patrol_direction := false
 var _contacts_with_impulse: Dictionary = {}
 var _environment_hit: PhysicsEventContext
 var _environment_hit_source: WeakRef
@@ -33,12 +37,28 @@ func configure(spec: Dictionary) -> void:
 	variant = String(spec.get("variant", "burst"))
 	patrol_origin = spec.get("patrol_origin", position)
 	patrol_axis = axis.normalized() if axis.length_squared() > 0.000001 else Vector3.RIGHT
+	_explicit_patrol_range = spec.has("patrol_half_range")
+	_explicit_patrol_direction = spec.has("initial_direction")
 	patrol_half_range = maxf(0.0, float(spec.get("patrol_half_range", 0.0)))
 	initial_direction = -1.0 if float(spec.get("initial_direction", 1.0)) < 0.0 else 1.0
 	_direction = initial_direction
 	_patrol_offset = 0.0
 	_turn_warning_left = 0.0
 	_configured = true
+
+
+func seed_patrol(track_seed: int, entity_id: String) -> void:
+	if not _configured:
+		configure({})
+	var rng := RandomNumberGenerator.new()
+	rng.seed = RunState._splitmix32(track_seed ^ entity_id.hash() ^ "chain_patrol".hash())
+	var direction := -1.0 if rng.randi_range(0, 1) == 0 else 1.0
+	var half_range := rng.randf_range(MIN_SEEDED_PATROL_HALF_RANGE, MAX_SEEDED_PATROL_HALF_RANGE)
+	if not _explicit_patrol_direction:
+		initial_direction = direction
+		_direction = direction
+	if not _explicit_patrol_range:
+		patrol_half_range = half_range
 
 
 func _ready() -> void:

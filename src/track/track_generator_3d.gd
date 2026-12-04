@@ -312,6 +312,9 @@ func _on_goal_body_entered(body: Node) -> void:
 
 func _spawn_entity(ent: Node3D) -> void:
 	if ent is ChainMonster:
+		var entity_id := String(ent.get_meta("entity_id", ""))
+		if plan != null and not entity_id.is_empty():
+			ent.seed_patrol(RunState.derive_track_seed(plan.run_seed, plan.level), entity_id)
 		ent.reaction_controller = chain_reaction_controller
 	_track_root.add_child(ent)
 	active_entities.append(ent)

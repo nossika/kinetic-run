@@ -314,8 +314,11 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var barrel := rb as ExplosiveBarrel
 		var area_b := 0.95
 		var f_barrel := wind_force_newtons * area_b * rel_factor
-		if barrel.is_detonated and f_barrel >= 8.0:
-			barrel.sleeping = false
+		if barrel.is_detonated:
+			if f_barrel >= 8.0:
+				barrel.sleeping = false
+		elif f_barrel > 0.0:
+			PhysicsEventGate.record_environment_motion(barrel)
 		barrel.apply_central_force(w_world * f_barrel)
 		return
 

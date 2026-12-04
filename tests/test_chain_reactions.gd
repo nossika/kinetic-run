@@ -15,6 +15,7 @@ func run() -> void:
 	await test_burst_barrel_ownership(false, true)
 	await test_burst_barrel_ownership(false, false, true)
 	await test_wind_knockdown_hits_barrel()
+	await test_wind_driven_barrel_clears_without_boost()
 	await test_same_step_environment_knockdown_hits_barrel()
 	await test_same_step_knockdown_reaches_passive_player()
 	await test_same_step_barrel_relay(false)
@@ -37,6 +38,7 @@ func run() -> void:
 	await test_queued_burst_cancels_when_recycled()
 	await test_pause_retry_and_stream_recycle()
 	await test_race_clock_and_next_level()
+	await test_seeded_chain_monster_patrol()
 
 
 func test_fuse_consumes_once() -> void:
@@ -538,6 +540,46 @@ func test_direct_player_keeps_barrel_boost() -> void:
 	ball.resolve_effects()
 	assert_eq(blasts.size(), 1, "A real direct player collision still detonates the barrel once")
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The direct player collision still boosts exactly once")
+	await _clean_up(world)
+
+
+func test_wind_driven_barrel_clears_without_boost() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3(2.0, 0.0, -3.2))
+	var barrel := _spawn_review_barrel(world, origin)
+	var crate := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = origin + Vector3.RIGHT * 3.0
+	crate.gravity_scale = 0.0
+	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(3.0, 3.0, 1.5), "cross_right", 90.0)
+	world.track_generator._spawn_entity(wind)
+	wind.global_position = origin
+	var hits: Array[Node] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.body_entered.connect(func(body): hits.append(body))
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	var peak_incoming := 0.0
+	for frame in range(40):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+		peak_incoming = maxf(peak_incoming, barrel.linear_velocity.x)
+	assert_gt(peak_incoming, 3.0, "Wind alone drives the barrel toward the crate")
+	assert_true(hits.has(crate), "Jolt reports the wind-driven barrel hitting the crate")
+	assert_eq(blasts.size(), 1, "The wind-driven collision detonates once and clears the obstacle")
+	assert_gt(crate.linear_velocity.x, 1.0, "The crate receives mechanical clearing momentum")
+	if not blasts.is_empty():
+		assert_lt(ball.global_position.distance_to(blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The stationary player is within barrel boost range")
+		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "Wind provenance survives the real barrel collision")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 0, "Wind clearing does not add scripted player propulsion")
+	assert_eq(rewards.size(), 0, "Wind clearing grants no player reward")
 	await _clean_up(world)
 
 
@@ -1064,6 +1106,41 @@ func _make_world() -> GameWorld3D:
 	# Native bodies keep stepping; the fixture explicitly advances the gameplay clock.
 	world.set_physics_process(false)
 	return world
+
+
+func test_seeded_chain_monster_patrol() -> void:
+	var world := _make_world()
+	var generator := world.track_generator
+	var directions: Dictionary = {}
+	var ranges: Dictionary = {}
+	var first := _spawn_seeded_patrol(generator, "fixture:patrol")
+	var initial_patrol := Vector2(first.initial_direction, first.patrol_half_range)
+	var other := _spawn_seeded_patrol(generator, "fixture:other-patrol")
+	assert_true(Vector2(other.initial_direction, other.patrol_half_range) != initial_patrol, "Stable entity IDs vary patrols within the same level")
+	for seed_value in [1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009]:
+		generator.generate_track(1, seed_value)
+		var monster := _spawn_seeded_patrol(generator, "fixture:patrol")
+		directions[monster.initial_direction] = true
+		ranges[monster.patrol_half_range] = true
+	assert_eq(directions.size(), 2, "Different run seeds allow both patrol directions")
+	assert_gt(ranges.size(), 1, "Different run seeds allow different patrol ranges")
+	assert_gt(initial_patrol.y, 0.0, "The default generated chain monster patrols a nonzero span")
+	generator.generate_track(1, 1001)
+	var repeat := _spawn_seeded_patrol(generator, "fixture:patrol")
+	assert_eq(Vector2(repeat.initial_direction, repeat.patrol_half_range), initial_patrol, "Rebuilding the same level and seed exactly reproduces the patrol")
+	var explicit := _spawn_seeded_patrol(generator, "fixture:explicit-patrol", {"initial_direction": -1.0, "patrol_half_range": 0.0})
+	assert_eq(Vector2(explicit.initial_direction, explicit.patrol_half_range), Vector2(-1.0, 0.0), "Explicit stationary patrol and direction still override generated defaults")
+	var direction_override := _spawn_seeded_patrol(generator, "fixture:patrol", {"initial_direction": -initial_patrol.x})
+	assert_eq(direction_override.initial_direction, -initial_patrol.x, "An explicit direction overrides only the generated direction")
+	assert_eq(direction_override.patrol_half_range, initial_patrol.y, "The unspecified range uses the same seeded default")
+	await _clean_up(world)
+
+
+func _spawn_seeded_patrol(generator: TrackGenerator3D, id: String, spec: Dictionary = {}) -> ChainMonster:
+	var monster := TrackEntityFactory.create_chain_monster(Vector3(30, 12, 0), spec)
+	monster.set_meta("entity_id", id)
+	generator._spawn_entity(monster)
+	return monster
 
 
 func _spawn_burst(world: GameWorld3D, at: Vector3, id: String = MONSTER_ID, overrides: Dictionary = {}) -> ChainMonster:
