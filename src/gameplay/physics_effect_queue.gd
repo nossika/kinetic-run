@@ -7,8 +7,12 @@ var processed_waves := 0
 var queue_peak := 0
 var radius_clips := 0
 var _waves_this_step := 0
-var _wave_round := 0
+var _opening_round := true
+var _native_collected := false
 var _wave_sequence := 0
+var _round_cutoff := -1
+var _round_native_cutoff_tick := -1
+var _round_barrel_hits: Dictionary = {}
 var _settling_waves := false
 var _tick := -1
 var _step_applied := 0.0
@@ -21,7 +25,8 @@ func begin_step(tick: int) -> void:
 		_tick = tick
 		_step_applied = 0.0
 		_waves_this_step = 0
-		_wave_round = 0
+		_opening_round = true
+		_native_collected = false
 
 func enqueue(intent: Dictionary) -> void:
 	var pending := intent.duplicate()
@@ -55,15 +60,23 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 	if _settling_waves:
 		return
 	_settling_waves = true
-	if _wave_round == 0 and not _waves.is_empty() and _waves_this_step < budget:
-		# Collect native successors even when the opening wave misses their barrels.
+	if not _native_collected:
+		_native_collected = true
+		# Native contact collection is a per-step phase, even on an empty queue.
 		for entity in active_entities:
 			if is_instance_valid(entity) and entity is ExplosiveBarrel and not entity.is_queued_for_deletion():
 				(entity as ExplosiveBarrel)._flush_native_impacts()
-	while not _waves.is_empty() and _waves_this_step < budget:
-		var barrel_hits := {}
-		_collect_wave_round(active_entities, budget, barrel_hits)
+	while _round_cutoff >= 0 or (not _waves.is_empty() and _waves_this_step < budget):
+		if _round_cutoff < 0:
+			_round_cutoff = _wave_sequence
+			_round_native_cutoff_tick = _tick if _opening_round else -1
+		if not _collect_wave_round(active_entities, budget):
+			# Resume the same generation cutoff and candidates with the next budget.
+			break
 		# Waves emitted by these explosions form the next causal round.
+		var barrel_hits := _round_barrel_hits
+		_reset_wave_round()
+		_opening_round = false
 		var ids := barrel_hits.keys()
 		ids.sort()
 		for id in ids:
@@ -71,21 +84,21 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 			var barrel := pending.node.get_ref() as ExplosiveBarrel
 			if is_instance_valid(barrel) and not barrel.is_queued_for_deletion():
 				barrel.settle_shockwaves(pending.hits)
-		_wave_round += 1
 	_settling_waves = false
 
-func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hits: Dictionary) -> void:
-	var cutoff := _wave_sequence
+func _collect_wave_round(active_entities: Array[Node3D], budget: int) -> bool:
 	var index := 0
-	while index < _waves.size() and _waves_this_step < budget:
+	while index < _waves.size():
 		var intent := _waves[index]
 		# Effects generated during collection belong to the next round.
-		if intent.wave_sequence > cutoff:
+		if intent.wave_sequence > _round_cutoff:
 			break
 		# Native blasts are successors of this step, even if their callbacks already ran.
-		if _wave_round == 0 and intent.native_blast_tick >= 0 and intent.native_blast_tick == _tick:
+		if intent.native_blast_tick >= 0 and intent.native_blast_tick == _round_native_cutoff_tick:
 			index += 1
 			continue
+		if _waves_this_step >= budget:
+			return false
 		_waves.remove_at(index)
 		_waves_this_step += 1
 		var ctx: PhysicsEventContext = intent.get("event_context", PhysicsEventContext.new())
@@ -130,10 +143,17 @@ func _collect_wave_round(active_entities: Array[Node3D], budget: int, barrel_hit
 			if entity is ExplosiveBarrel:
 				var hit := (entity as ExplosiveBarrel).collect_shockwave(target_ctx, ctx.wave_impulse)
 				if not hit.is_empty():
-					var pending: Dictionary = barrel_hits.get_or_add(target.id, {"node": target.node, "hits": []})
+					hit["retain_on_rescue"] = _is_world_wave_during_rescue(intent, ctx)
+					var pending: Dictionary = _round_barrel_hits.get_or_add(target.id, {"node": target.node, "hits": []})
 					pending.hits.append(hit)
 			else:
 				entity.apply_shockwave(target_ctx, ctx.wave_impulse)
+	return true
+
+func _reset_wave_round() -> void:
+	_round_cutoff = -1
+	_round_native_cutoff_tick = -1
+	_round_barrel_hits = {}
 
 func _snapshot_targets(entities: Array) -> Array:
 	var targets: Array = []
@@ -189,6 +209,11 @@ func clear(reason: String) -> void:
 			"applied_delta_v": 0.0, "clipped_delta_v": 0.0, "cancelled_reason": reason})
 	_forward.clear()
 	_waves = retained
+	if reason == "rescue":
+		for pending in _round_barrel_hits.values():
+			pending.hits = pending.hits.filter(func(hit): return hit.retain_on_rescue)
+	else:
+		_reset_wave_round()
 
 func _is_world_wave_during_rescue(intent: Dictionary, ctx: PhysicsEventContext) -> bool:
 	if ctx == null or intent.get("kind", "wave") != "wave":

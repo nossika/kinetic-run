@@ -39,6 +39,9 @@ func run() -> void:
 	await test_native_barrel_wave_starts_next_round(true)
 	await test_native_barrel_wave_starts_next_round(false, true)
 	await test_native_barrel_wave_starts_next_round(true, true)
+	for native_first in [false, true]:
+		await test_native_barrel_wave_phase(native_first, false)
+		await test_native_barrel_wave_phase(native_first, true)
 	for source_kind in ["crate", "monster"]:
 		await test_mixed_abyss_contact_keeps_root(source_kind, false)
 		await test_mixed_abyss_contact_keeps_root(source_kind, true)
@@ -906,6 +909,86 @@ func test_native_barrel_wave_starts_next_round(native_first: bool, next_round_re
 	await _clean_up(world)
 
 
+func test_native_barrel_wave_phase(native_first: bool, overflow: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3.LEFT * 3.0)
+	var native_barrel := _spawn_review_barrel(world, center)
+	var target := _spawn_review_barrel(world, center + Vector3.RIGHT * 4.0)
+	native_barrel.set_physics_process(false)
+	target.set_physics_process(false)
+	var staged: ExplosiveBarrel
+	if overflow:
+		staged = _spawn_review_barrel(world, center + Vector3.RIGHT * 11.0)
+		staged.set_physics_process(false)
+	var blasts: Array[PhysicsEventContext] = []
+	var wave_frames: Array[int] = []
+	var wave_order: Array[String] = []
+	var boosts: Array[Dictionary] = []
+	var native_id := PhysicsEventGate.stable_id(native_barrel)
+	var native_blasts: Array[PhysicsEventContext] = []
+	native_barrel.barrel_exploded.connect(func(ctx, _body): native_blasts.append(ctx))
+	target.barrel_exploded.connect(func(ctx, _body):
+		blasts.append(ctx)
+		wave_order.append("fixture:target-blast"))
+	ball.effect_queue.wave_processed.connect(func(ctx):
+		if ctx.entity_id == native_id:
+			wave_frames.append(Engine.get_physics_frames())
+		wave_order.append(ctx.entity_id))
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "barrel" and receipt.get("applied_delta_v", 0.0) > 0.0:
+			boosts.append(receipt))
+	await scene_tree.physics_frame
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	var player_hit: PhysicsEventContext
+	for _frame in range(16):
+		await scene_tree.physics_frame
+		player_hit = PhysicsEventGate.player_impact(native_barrel.get_instance_id())
+		if PhysicsEventGate.has_player_owner(player_hit):
+			break
+	assert_true(PhysicsEventGate.has_player_owner(player_hit), "Jolt samples a qualified active player collision")
+	assert_eq(ball.effect_queue.pending_count(), 0, "The native player hit does not enqueue a debris contact")
+	var impact_frame := Engine.get_physics_frames()
+	if native_first:
+		native_barrel._physics_process(0.0)
+	if overflow:
+		for index in range(63):
+			ball.effect_queue.enqueue_wave({"position": Vector3.ZERO})
+		var unowned := PhysicsEventContext.new()
+		unowned.clear_player_ownership()
+		ball.effect_queue.enqueue_wave({"event_context": unowned, "position": staged.global_position,
+			"radius": 1.0, "impulse_ns": 30.0})
+		ball.effect_queue.enqueue_wave({"event_context": unowned, "position": target.global_position,
+			"radius": 1.0, "impulse_ns": 30.0})
+	ball.resolve_effects()
+	if not native_first:
+		native_barrel._physics_process(0.0)
+	if overflow:
+		assert_eq(ball.effect_queue.processed_waves, 64, "The first frame processes exactly the wave budget")
+		assert_false(staged.is_detonated, "An opening-round candidate must wait for the rest of its round")
+		assert_eq(blasts.size(), 0, "The 65th opening wave is still pending")
+		assert_eq(wave_frames.size(), 0, "The native successor cannot spend opening-round budget")
+		native_barrel.queue_free()
+	else:
+		assert_eq(wave_frames, [impact_frame], "An initially empty queue settles the native blast on the impact frame in either order")
+		assert_eq(blasts.size(), 1, "The empty opening round does not delay the downstream native chain")
+	await scene_tree.physics_frame
+	ball.resolve_effects()
+	if overflow:
+		assert_false(is_instance_valid(native_barrel), "The native source retires while its wave is pending")
+		assert_true(staged.is_detonated, "The opening-round candidate survives the budget rollover")
+		assert_eq(wave_frames, [impact_frame + 1], "The native successor runs only after the remaining opening wave")
+		assert_gt(wave_order.find(native_id), wave_order.find("fixture:target-blast"), "The 65th opening wave commits before the native successor")
+	assert_eq(blasts.size(), 1, "The downstream barrel detonates once")
+	assert_eq(native_blasts.size(), 1, "The native barrel detonates once")
+	if blasts.size() == 1 and native_blasts.size() == 1:
+		assert_eq(blasts[0].root_event_id, "" if overflow else native_blasts[0].root_event_id, "Opening-round membership determines the downstream root in either order")
+	assert_eq(boosts.size(), 1 if overflow else 2, "Only the legally rooted barrels grant a boost")
+	await _clean_up(world)
+
+
 func test_mixed_abyss_contact_keeps_root(source_kind: String, source_first: bool) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
@@ -972,6 +1055,9 @@ func test_late_abyss_barrel_wave_in_race_loop() -> void:
 	await scene_tree.physics_frame
 	driver.linear_velocity = Vector3.RIGHT * 12.0
 	await _wait_for_review_native_hit(barrel, driver)
+	# Exhaust the impact frame's wave budget to exercise the retired-source snapshot.
+	for _index in range(64):
+		ball.effect_queue.enqueue_wave({"position": Vector3.ZERO})
 	barrel.set_physics_process(true)
 	for frame in range(5):
 		await scene_tree.physics_frame
