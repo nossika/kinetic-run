@@ -11,6 +11,7 @@ static var _contact_bodies: Dictionary = {}
 static var _contact_receivers: Dictionary = {}
 static var _contact_motion: Dictionary = {}
 static var _observed_contact_sources: Dictionary = {}
+static var _rigid_contact_origins: Dictionary = {}
 static var _contact_knockdowns: Dictionary = {}
 static var _debris_knockdown_origins: Dictionary = {}
 static var _player_impacts: Dictionary = {}
@@ -175,6 +176,7 @@ static func _begin_contact_step() -> void:
 		_contact_receivers.clear()
 		_contact_motion.clear()
 		_observed_contact_sources.clear()
+		_rigid_contact_origins.clear()
 		_contact_knockdowns.clear()
 		_debris_knockdown_origins.clear()
 		_player_impacts.clear()
@@ -223,7 +225,8 @@ static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D,
 	_contact_bodies[target_id] = weakref(entity)
 	if not _observed_contact_sources.has(source_id):
 		# Plain RigidBody3D sources do not publish their own solver snapshot.
-		_observed_contact_sources[source_id] = {"post_velocity": other.linear_velocity, "mass": other.mass}
+		_observed_contact_sources[source_id] = {"post_velocity": other.linear_velocity, "mass": other.mass,
+			"environment": has_environment_motion(other)}
 	if not _contact_receivers.has(source_id):
 		_contact_receivers[source_id] = {}
 	var contacts: Dictionary = _contact_receivers[source_id]
@@ -236,6 +239,7 @@ static func snapshot_contact_motion(entity: RigidBody3D, state: PhysicsDirectBod
 		"pre_velocity": post_velocity - total_impulse / maxf(0.05, entity.mass),
 		"post_velocity": post_velocity,
 		"root": motion_context(entity),
+		"environment": has_environment_motion(entity),
 		"can_receive": not entity.freeze and _has_motion(state),
 		"report_derived": report_derived,
 	}
@@ -260,6 +264,10 @@ static func _incoming_speed(source_id: int, target_id: int) -> float:
 	var impulse: Vector3 = _contact_receivers.get(source_id, {}).get(target_id, Vector3.ZERO)
 	var pre_velocity: Vector3 = _contact_motion.get(source_id, {}).get("pre_velocity", Vector3.ZERO)
 	return pre_velocity.dot(impulse.normalized())
+
+static func _has_contact_environment(id: int, environment_hits: Dictionary) -> bool:
+	var motion: Dictionary = _contact_motion.get(id, _observed_contact_sources.get(id, {}))
+	return environment_hits.has(id) or motion.get("environment", false)
 
 static func settle_environment_contacts() -> void:
 	if _contacts_settled or _contact_tick != Engine.get_physics_frames():
@@ -300,13 +308,14 @@ static func settle_environment_contacts() -> void:
 					or _incoming_player_root(receiver, id) != null:
 					continue
 				var impulse: Vector3 = _contact_receivers[id][receiver]
-				var pre_velocity := source.linear_velocity + impulse / maxf(0.05, source.mass)
+				var motion: Dictionary = _observed_contact_sources[id]
+				var pre_velocity: Vector3 = motion.post_velocity + impulse / maxf(0.05, motion.mass)
 				var target := _live_contact_body(receiver)
 				if target != null and pre_velocity.dot(impulse.normalized()) >= MIN_INCOMING_SPEED:
 					record_environment_motion(target)
 					environment_hits[receiver] = true
 					pending.append(receiver)
-		if has_environment_motion(source):
+		if _has_contact_environment(id, environment_hits):
 			pending.append(id)
 	# Complete the step's contact graph before any native barrel selects an owner.
 	while not pending.is_empty():
@@ -321,7 +330,7 @@ static func settle_environment_contacts() -> void:
 			if not is_instance_valid(body) or body.is_queued_for_deletion():
 				continue
 			# A relay hit can be new even if the intermediate body started this step at rest.
-			if environment_hits.has(id) or not has_environment_motion(body) or _incoming_speed(id, receiver) >= MIN_INCOMING_SPEED:
+			if environment_hits.has(id) or not _has_contact_environment(receiver, environment_hits) or _incoming_speed(id, receiver) >= MIN_INCOMING_SPEED:
 				record_environment_motion(body)
 				environment_hits[receiver] = true
 				pending.append(receiver)
@@ -330,15 +339,23 @@ static func settle_environment_contacts() -> void:
 		var source := _live_contact_body(id)
 		if source == null:
 			continue
+		var origins := {}
+		_rigid_contact_origins[id] = origins
+		var source_environment := _has_contact_environment(id, environment_hits)
 		for receiver in _contact_receivers[id]:
+			# Freeze every pair before applying any new roots or barrel effects.
+			var incoming := _incoming_player_root(id, receiver) if not source_environment else null
+			var origin := incoming.copy_context() if incoming != null else null
+			if origin == null and (source_environment or _has_contact_environment(receiver, environment_hits)):
+				origin = _environment_origin()
+			origins[receiver] = origin
 			var debris_knockdown: bool = _contact_knockdowns.get(receiver, 0) == id and not has_player_knockdown(receiver)
 			if environment_hits.has(receiver) or (not debris_knockdown and not _contact_motion.get(receiver, {}).get("report_derived", false)):
 				continue
 			var body := _live_contact_body(receiver)
 			if body == null:
 				continue
-			var origin := rigid_contact_context(body, source)
-			if origin != null and has_player_owner(origin):
+			if has_player_owner(origin):
 				var impulse: Vector3 = _contact_receivers[id][receiver]
 				if debris_knockdown:
 					_debris_knockdown_origins[receiver] = origin
@@ -366,18 +383,21 @@ static func _has_motion(state: PhysicsDirectBodyState3D) -> bool:
 static func rigid_contact_context(entity: RigidBody3D, other: RigidBody3D) -> PhysicsEventContext:
 	var source_id := other.get_instance_id()
 	var target_id := entity.get_instance_id()
-	var native_contact: bool = _contacts_settled and _contact_tick == Engine.get_physics_frames() \
+	var native_contact: bool = _contact_tick == Engine.get_physics_frames() \
 		and _contact_receivers.get(source_id, {}).has(target_id)
-	if native_contact and not has_environment_motion(other):
-		var incoming := _incoming_player_root(source_id, target_id)
-		if incoming != null:
-			return incoming
-	# A stationary target's old player root is not the source of a current environmental impact.
+	if native_contact:
+		settle_environment_contacts()
+		var origin: PhysicsEventContext = _rigid_contact_origins.get(source_id, {}).get(target_id)
+		return origin.copy_context() if origin != null else null
+	# Explicit non-solver callers cannot infer a player root.
 	if has_environment_motion(entity) or has_environment_motion(other):
-		var ctx := PhysicsEventContext.new()
-		ctx.clear_player_ownership()
-		return ctx
+		return _environment_origin()
 	return null
+
+static func _environment_origin() -> PhysicsEventContext:
+	var ctx := PhysicsEventContext.new()
+	ctx.clear_player_ownership()
+	return ctx
 
 static func rigid_impact_speed(target: RigidBody3D, source: RigidBody3D, impulse_on_target: Vector3) -> float:
 	if _contact_tick != Engine.get_physics_frames():

@@ -174,10 +174,11 @@ func _qualifies_rigid_impact(body: RigidBody3D) -> bool:
 
 
 func detonate(origin_event: PhysicsEventContext = null) -> void:
-	var event := origin_event.copy_context() if origin_event != null else PhysicsEventContext.new()
-	var ball = event.owner.get_ref() if PhysicsEventGate.has_player_owner(event) else null
 	if is_detonated:
 		return
+	PhysicsEventGate.settle_environment_contacts()
+	var event := origin_event.copy_context() if origin_event != null else PhysicsEventContext.new()
+	var ball = event.owner.get_ref() if PhysicsEventGate.has_player_owner(event) else null
 	if ball == null:
 		event.clear_player_ownership()
 		PhysicsEventGate.record_environment_motion(self)

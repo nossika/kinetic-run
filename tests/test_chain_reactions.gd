@@ -27,6 +27,8 @@ func run() -> void:
 	await test_same_step_barrel_relay(true)
 	await test_barrel_settlement_uses_solver_speed(false)
 	await test_barrel_settlement_uses_solver_speed(true)
+	await test_barrel_settlement_freezes_provenance(false)
+	await test_barrel_settlement_freezes_provenance(true)
 	await test_direct_player_keeps_barrel_boost()
 	await test_unowned_barrel_only_clears()
 	await test_unsampled_environment_relay_only_clears()
@@ -716,6 +718,58 @@ func test_barrel_settlement_uses_solver_speed(driver_first: bool) -> void:
 	assert_false(neighbor.is_detonated, "The driver's scripted launch is not a qualifying impact, regardless of settlement order")
 	assert_approx(PhysicsEventGate.rigid_impact_speed(neighbor, driver, gentle_impulse), gentle_speed, 0.0001,
 		"The same impact speed is observable after the launch rewrites the driver velocity")
+	await _clean_up(world)
+
+
+func test_barrel_settlement_freezes_provenance(source_first: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.FORWARD * 4.0)
+	var source := _spawn_review_barrel(world, origin)
+	var target := _spawn_review_barrel(world, origin + Vector3.RIGHT * 1.12)
+	var blasts: Dictionary = {}
+	var receipts: Array[Dictionary] = []
+	var normalized: Array[PhysicsEventContext] = []
+	for barrel in [source, target]:
+		barrel.set_physics_process(false)
+		barrel.barrel_exploded.connect(func(ctx, body): blasts[body.get_instance_id()] = ctx)
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): normalized.append(ctx))
+	await scene_tree.physics_frame
+	var root := ball.make_event_context()
+	root.root_event_id = "fixture:incoming-barrel"
+	ball.claim_entity_motion(source, root)
+	source.linear_velocity = Vector3.RIGHT * 10.0
+	for _frame in range(10):
+		await scene_tree.physics_frame
+		if source._native_impacts.has(target.get_instance_id()) and target._native_impacts.has(source.get_instance_id()):
+			break
+	assert_eq(source._native_impact_tick, Engine.get_physics_frames(), "The fixture settles the current Jolt step")
+	assert_true(source._native_impacts.has(target.get_instance_id()) and target._native_impacts.has(source.get_instance_id()),
+		"Both barrels report the same real Jolt contact")
+	for body in [source, target]:
+		var other := target if body == source else source
+		var impact: Dictionary = body._native_impacts.get(other.get_instance_id(), {})
+		if not impact.is_empty():
+			assert_gt(PhysicsEventGate.rigid_impact_speed(body, other, impact.impulse), ExplosiveBarrel.RB_IMPACT_SPEED_THRESHOLD,
+				"Both barrel impacts qualify before settlement")
+	var falloff := clampf(1.0 - ball.global_position.distance_to(target.global_position) / (ExplosiveBarrel.BLAST_RADIUS * 1.25), 0.35, 1.0)
+	for barrel in ([source, target] if source_first else [target, source]):
+		barrel._flush_native_impacts()
+	assert_eq(blasts.size(), 2, "Both barrels detonate in either settlement order")
+	if blasts.has(source.get_instance_id()) and blasts.has(target.get_instance_id()):
+		assert_false(PhysicsEventGate.has_player_owner(blasts[source.get_instance_id()]), "The stationary target does not supply a reverse player root")
+		assert_eq(blasts[target.get_instance_id()].root_event_id, root.root_event_id, "The incoming player root survives either settlement order")
+		assert_true(PhysicsEventGate.has_player_owner(blasts[target.get_instance_id()]), "Only the downstream barrel has a valid player owner")
+	ball.resolve_effects()
+	var boosts := receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0)
+	assert_eq(boosts.size(), 1, "The valid player root grants exactly one boost in either order")
+	if boosts.size() == 1:
+		assert_approx(boosts[0].applied_delta_v, ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * falloff, 0.001,
+			"Either order applies the same downstream barrel boost")
+	assert_eq(normalized.size(), 0, "The pair does not create an extra player smash")
 	await _clean_up(world)
 
 
