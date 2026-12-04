@@ -1,6 +1,7 @@
 extends TestBase
 
 func run() -> void:
+	_test_fork_air_envelope()
 	await _test_generator_actions()
 	await _test_sweep_and_ignition()
 	await _test_live_trail_lifecycle()
@@ -154,6 +155,18 @@ func _count_rings(generator: TrackGenerator3D, kind: int) -> int:
 		if is_instance_valid(entity) and not entity.is_queued_for_deletion() and entity is AerialBonusRing and entity.get("source_kind") == kind:
 			count += 1
 	return count
+
+func _test_fork_air_envelope() -> void:
+	var record := {"entry_z": 0.0, "exit_z": -32.0, "branches": RouteGeometry.fixed_fork(0.0)}
+	var gate := PhysicsEventGate.new()
+	gate.observe_support(false, 0.0, BalanceConfig.AIR_IGNITION_DELAY, PhysicsEventContext.new())
+	var over_gap := RouteGeometry.contains_flight(Vector3(0, 2.0, -16.0), record)
+	assert_true(gate.observe_airborne(false, over_gap, 0.0), "A qualified flight over the middle can ignite")
+	var falling_gate := PhysicsEventGate.new()
+	falling_gate.observe_support(false, 0.0, BalanceConfig.AIR_IGNITION_DELAY, PhysicsEventContext.new())
+	var below_gap := RouteGeometry.contains_flight(Vector3(0, -0.5, -16.0), record)
+	assert_false(falling_gate.observe_airborne(false, below_gap, 0.0), "The same lateral location below the deck is not useful flight")
+
 
 func _test_sweep_and_ignition() -> void:
 	var root := Node3D.new()

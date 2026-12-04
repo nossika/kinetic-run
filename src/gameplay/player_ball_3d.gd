@@ -1006,9 +1006,14 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		respawn_state_changed.emit(true)
 		return
 
-	# Update safe respawn anchor only on flat main-deck slabs outside ramp/bridge hazard spans
+	# Record only real support; fork branches can be off the main deck centerline.
 	if local_pos.y >= safe_floor_y - 0.5 and local_pos.y <= safe_floor_y + current_radius + 0.6:
-		if absf(local_pos.x) <= 3.0:
+		if generator != null and generator.is_fork_span(local_pos):
+			var support := generator.rescue_support_at(local_pos, current_radius)
+			if not support.is_empty():
+				var floor_pos := generator.world_to_track_local(support.position)
+				last_safe_pos = Vector3(local_pos.x, floor_pos.y + current_radius + 0.2, local_pos.z)
+		elif absf(local_pos.x) <= 3.0:
 			if generator != null:
 				if not generator.is_hazard_span(local_pos):
 					var support := generator.support_at(local_pos, current_radius)

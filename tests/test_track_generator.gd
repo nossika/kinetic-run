@@ -237,14 +237,11 @@ func _test_wave_hills_side_launch_ramp_and_vertical_entities() -> void:
 	var sp_chunk = chunk_script.new()
 	root.add_child(sp_chunk)
 	sp_chunk.build_chunk("SplitPath", -10.0)
-	var found_sp_floor := false
+	var branch_ids: Array[String] = []
 	for child in sp_chunk.get_children():
-		if child is StaticBody3D and not child.is_in_group("track_rail"):
-			for gc in child.get_children():
-				if gc is CollisionShape3D and gc.shape is BoxShape3D:
-					assert_approx((gc.shape as BoxShape3D).size.x, 14.0, 0.02, "SplitPath total width widened +25% to 14.0m")
-					found_sp_floor = true
-	assert_true(found_sp_floor, "SplitPath builds 14.0m wide floor slab")
+		if child is StaticBody3D and child.has_meta("fork_branch"):
+			branch_ids.append(child.get_meta("fork_branch"))
+	assert_eq(branch_ids, ["left", "right"], "The legacy construction entry builds both physical fork decks")
 
 	var rg_chunk = chunk_script.new()
 	root.add_child(rg_chunk)

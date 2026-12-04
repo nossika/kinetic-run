@@ -87,9 +87,12 @@ func _roll_segment_types(segment: int, rng: RandomNumberGenerator) -> Array[Stri
 	return [role0, role1]
 
 func _record(index: int, kind: String, progress: float, length_m: float) -> Dictionary:
+	var entry_z := start_z - progress
+	var branches: Array = RouteGeometry.fixed_fork(entry_z, length_m) if kind == "SplitPath" else []
 	return {"index": index, "id": "%s:%s:%s:%s" % [BalanceConfig.RULE_VERSION, run_seed, level, index],
 		"type": kind, "length": length_m, "from_m": progress, "to_m": progress + length_m,
-		"entry_z": start_z - progress, "exit_z": start_z - progress - length_m, "slots": []}
+		"entry_z": entry_z, "exit_z": entry_z - length_m, "slots": [],
+		"branches": branches, "reward_candidates": []}
 
 func get_opportunities() -> Dictionary:
 	# Capability guarantees from the progression template, not a scan of an infinite plan.

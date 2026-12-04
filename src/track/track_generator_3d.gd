@@ -155,10 +155,7 @@ func update_window(progress_m: float, safe_progress_m: float) -> void:
 func _instance_record(record: Dictionary, spawn_population: bool) -> void:
 	var chunk := TrackChunkBase.new()
 	_track_root.add_child(chunk)
-	if record.type == "SafeStraight":
-		chunk.build_safe_straight(record.entry_z, record.length)
-	else:
-		chunk.build_chunk(record.type, record.entry_z)
+	chunk.build_from_record(record)
 	chunk.set_meta("chunk_index", record.index)
 	for i in range(chunk.get_child_count()):
 		var child := chunk.get_child(i)
@@ -185,14 +182,28 @@ func crosses_finish(previous_local: Vector3, current_local: Vector3, ball_radius
 	return absf(point.x) + ball_radius <= 6.3 and point.y >= ball_radius * 0.5 and point.y + ball_radius <= 7.0
 
 func support_at(local_pos: Vector3, radius: float) -> Dictionary:
-	if not is_inside_tree():
+	return _ray_support(local_pos, radius, false)
+
+
+func _ray_support(local_pos: Vector3, radius: float, static_only: bool) -> Dictionary:
+	if not is_inside_tree() or not is_instance_valid(_track_root):
 		return {}
 	var query := PhysicsRayQueryParameters3D.create(
 		track_local_to_world(local_pos + Vector3.UP * 0.1),
 		track_local_to_world(local_pos - Vector3.UP * (radius + 0.45)))
 	query.collide_with_areas = false
 	query.collision_mask = 1
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var space := get_world_3d().direct_space_state
+	var hit := space.intersect_ray(query)
+	if static_only:
+		var excluded: Array[RID] = []
+		# Movable debris can cover a valid surface without becoming the surface.
+		for _attempt in range(8):
+			if hit.is_empty() or hit.collider is StaticBody3D:
+				break
+			excluded.append(hit.rid)
+			query.exclude = excluded
+			hit = space.intersect_ray(query)
 	if hit.is_empty() or not (hit.collider is StaticBody3D) or hit.collider.is_in_group("track_rail"):
 		return {}
 	if hit.normal.dot(_track_root.global_basis.y) < 0.5:
@@ -202,18 +213,18 @@ func support_at(local_pos: Vector3, radius: float) -> Dictionary:
 func has_safe_flight_region(local_pos: Vector3) -> bool:
 	if plan == null or local_pos.z <= finish_z + 5.0 or local_pos.z >= plan.start_z:
 		return false
-	if absf(local_pos.x) > 5.2 or local_pos.y < 1.0 or local_pos.y > 6.0:
-		return false
 	var progress := plan.start_z - local_pos.z
 	for record in plan.records_in_range(progress, progress):
 		var offset: float = record.entry_z - local_pos.z
 		if not _loaded.has(record.index):
 			return false
+		if not record.get("branches", []).is_empty():
+			return RouteGeometry.contains_flight(local_pos, record)
+		if absf(local_pos.x) > 5.2 or local_pos.y < 1.0 or local_pos.y > 6.0:
+			return false
 		if record.type == "RampGap" and offset > 14.0 and offset < 18.2 and absf(local_pos.x) < 4.0:
 			return false
 		if record.type == "NarrowBridge" and absf(local_pos.x) > 1.8:
-			return false
-		if record.type == "SplitPath" and absf(local_pos.x) < 1.6:
 			return false
 		return true
 	return false
@@ -237,6 +248,9 @@ func resolve_respawn_anchor(fall_local: Vector3, fallback_safe: Vector3, radius:
 		return fallback_safe
 	var fall_prog := clampf(plan.start_z - fall_local.z, 0.0, total_length)
 	var safe_prog := clampf(plan.start_z - fallback_safe.z, 0.0, total_length)
+	for record in plan.records_in_range(minf(safe_prog, fall_prog), maxf(safe_prog, fall_prog)):
+		if not record.get("branches", []).is_empty() and fall_prog <= float(record.to_m) + 4.0:
+			return _resolve_fork_anchor(record, fall_local, fallback_safe, radius)
 	var from_p := maxf(0.0, minf(safe_prog, fall_prog) - 1.0)
 	var to_p := minf(total_length, maxf(safe_prog, fall_prog) + 2.0)
 	for record in plan.records_in_range(from_p, to_p):
@@ -245,6 +259,50 @@ func resolve_respawn_anchor(fall_local: Vector3, fallback_safe: Vector3, radius:
 		if record.type == "NarrowBridge" and fall_local.z <= record.entry_z - 3.0:
 			return Vector3(0.0, radius + 0.2, record.entry_z - 21.2)
 	return fallback_safe
+
+
+func _resolve_fork_anchor(record: Dictionary, fall: Vector3, saved: Vector3, radius: float) -> Vector3:
+	if saved.z >= fall.z and not rescue_support_at(saved, radius).is_empty():
+		return saved
+	var latest_z := maxf(fall.z, saved.z)
+	var z := maxf(latest_z, float(record.exit_z) + radius)
+	var branches: Array = record.branches.duplicate()
+	if fall.x > 0.0:
+		branches.reverse()
+	if z <= float(record.entry_z):
+		for branch in branches:
+			var section := RouteGeometry.branch_section(branch, z)
+			if not section.is_empty():
+				var point := (section.center as Vector3) + Vector3.UP * (radius + 0.2)
+				if not rescue_support_at(point, radius).is_empty():
+					return point
+	var first_branch: PackedVector3Array = branches[0].points
+	var entry_z := maxf(latest_z, (float(record.entry_z) + first_branch[0].z) * 0.5)
+	for setback in [0.0, 2.0, 4.0, 8.0]:
+		for x in [0.0, -3.0, 3.0]:
+			var point := Vector3(x, radius + 0.2, entry_z + setback)
+			if not rescue_support_at(point, radius).is_empty():
+				return point
+	# Only reachable when the saved and entry surfaces are not available to the solver.
+	return saved
+
+
+func rescue_support_at(local_pos: Vector3, radius: float) -> Dictionary:
+	var hit := _ray_support(local_pos, radius, true)
+	if hit.is_empty():
+		return {}
+	for axis in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		# Use the largest chassis extent so an anchor is safe at any rolling angle.
+		if _ray_support(local_pos + axis * radius * 1.32, radius, true).is_empty():
+			return {}
+	return hit
+
+
+func is_fork_span(local_pos: Vector3) -> bool:
+	for chunk in active_chunks:
+		if chunk.chunk_type == "SplitPath" and local_pos.z <= chunk.entry_z and local_pos.z > chunk.exit_z:
+			return true
+	return false
 
 
 func _build_start_platform() -> void:

@@ -85,3 +85,29 @@
 - `12/-1.05`：三种撞线均为三连却亏时。圆球 `5.692 vs 4.022 s`，撞线终点 `(-2.58,0.55,-26)`；橄榄球 `6.915 vs 5.286 s`，终点 `(-4.71,0.60,-26)`；滚筒 `5.160 vs 4.411 s`，终点 `(-0.21,0.56,-26)`。
 
 复审 TDD：`1625746` 上先跑 `./scripts/test.sh --suite=test_chain_reactions`，27 项行为断言失败、无脚本错误；修复后同命令 1,009 条断言通过，三套件指定回归（加 sanity）1,319 条、`./scripts/test.sh` 58,204 条断言，全为零失败。可见模式手动按键此次未复测。
+
+## Task 3：真实短岔路
+
+固定布局 `fork-v1-fixed-ribbons`：既有 `SplitPath` 仍占 32 m 轴向长度；入口平台占前 5 m，双路在 27 m 处并回宽平台。左右中心线的弯曲幅度分别为 0.95 和 0.74 m；支撑面和可视面共用同一组顶点。中间没有底板、护栏或专用跳点。飞行判定使用双路之间的空间包络，救援另外用真实支撑射线验证全底盘净空，不把飞行区当成地面。
+
+探针沿用统一停驻起跑，`fork_left`/`fork_right` 用现有侧推力跟踪左右 `x=±3.8` 的自动线；`fork_cross` 用明确的偏置入场速度验证自由飞行，而非证明玩家能从静止跳起。12 m/s 时从 `x=-3.65` 以本地初速 `(8.9,10.8,-12)` 起跑；8 m/s 时由更外侧 `x=-4.85` 以 `(8.0,10.8,-8)` 起跑。前 0.82 s 不给横向输入，之后使用右侧自动线。JSONL 记录实际初速、初始质量和半径、卡及等级、输入时序、第一次真实路面接触和是否飞过中央开口。
+
+```sh
+./scripts/chain-probe.sh --case=fork --seed=1001 --shape=all --entry-speed=12 --output=res://build/balance/chain-fork.jsonl
+./scripts/chain-probe.sh --case=fork --seed=1001 --shape=all --entry-speed=8 --output=res://build/balance/chain-fork-slow-adjusted.jsonl
+./scripts/chain-probe.sh --case=fork --seed=1001 --shape=all --entry-speed=12 --build=light_shell,impact_drive --output=res://build/balance/chain-fork-light-drive.jsonl
+./scripts/chain-probe.sh --case=fork --seed=1001 --shape=all --entry-speed=12 --build=ballast,landing_wave --output=res://build/balance/chain-fork-heavy-land.jsonl
+./scripts/chain-probe.sh --case=encounter --seed=1001 --shape=all --entry-speed=12 --output=res://build/balance/chain-encounter-task3-regression.jsonl
+```
+
+- 白板 12 m/s：9 条 `2.000–2.293 s`，合流前向速度 `11.264–14.407 m/s`。白板 8 m/s：9 条 `2.469–2.956 s`，合流前向速度 `9.928–12.802 m/s`。
+- 一张轻质外壳加一张破障喷口、以及一张配重块加一张震地膜：各 9 条，范围分别 `2.000–2.277 s`、`2.000–2.275 s`。空岔路仅比较底盘与落地，不把无障碍时未触发的喷口解释成构筑强度。36 条校准样本全部完成、零坠落，左右各接触指定路，12 条跨越路径均经中央开口后在右侧取得真实接触。之前的 `chain-fork-slow.jsonl` 中三种慢球虽到达合流，却在开口前就越过中心，不能当作真跨越；保留为历史，调整起飞条件后重新验证。
+- 可见模式 smoke test：以 Godot 4.6.2 OpenGL/Metal 运行，下述命令正常退出；四个入口开口与汇合台外沿检查点均在初始视锥内。未按键的圆球沿中线跌落于 `(0,-7.99,-19.31)`，`1.450 s`；不是自动路线样本。未验证人工读图、按键选线或真实关卡前一段自然接入的起跳手感。
+
+```sh
+"$HOME/Downloads/Godot.app/Contents/MacOS/Godot" --fixed-fps 60 --quit-after 600 --path . -s res://tests/benchmarks/run_chain_probe.gd -- --case=fork --seed=1001 --shape=sphere --entry-speed=12 --visible=true --output=res://build/balance/chain-fork-visible.jsonl
+```
+
+TDD 在 `a92cde7` 上先跑 `./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades`，9 项行为失败（旧记录无分支，中央有碰撞体，跨越漏点火，救援重用无效锚点）。修复后运行 `./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades --suite=test_streaming_track --suite=test_track_generator`：5 套件 1,034 条；`./scripts/test.sh`：18 套件 58,295 条，均零失败。真实 Jolt 覆盖最大半径 0.95 m 的三种形状、两路与偏置跨越，中央飞越只点火一次，实际坠落不点火并恢复到有支撑的历史进度；已有遭遇对照仍保留 Task 2 的口径。
+
+阶段判断：自动物理通行、汇合耗时和镜头构图检查已通过；人工可读性和试玩仍待验收，不把局部探针当成长局验证。本任务未实现随机岔路/遭遇、动态奖励或新卡牌。

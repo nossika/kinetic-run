@@ -44,7 +44,7 @@ func _run() -> void:
 	var shapes := ChainRunFixture.SHAPES if _shape == "all" else [_shape]
 	var samples := 0
 	for shape in shapes:
-		for case_id in ChainRunFixture.CASES:
+		for case_id in _cases():
 			# Build every run from the same boundary, including the first run.
 			await physics_frame
 			_fixture.setup_case(case_id, _seed, shape, _build_ids, _entry_speed)
@@ -87,7 +87,7 @@ func _parse_args() -> bool:
 					return _invalid(arg)
 				_visible = parts[1] == "true"
 			_: return _invalid(arg)
-	if _case != "encounter" or (_shape != "all" and _shape not in ChainRunFixture.SHAPES) \
+	if _case not in ["encounter", "fork"] or (_shape != "all" and _shape not in ChainRunFixture.SHAPES) \
 			or not is_finite(_entry_speed) or _entry_speed <= 0.0 or _entry_speed > BalanceConfig.MAX_SPEED \
 			or not is_finite(_entry_offset) or absf(_entry_offset) >= 4.5:
 		return _invalid("case, shape, entry speed, or entry offset")
@@ -115,7 +115,11 @@ func _store_result() -> void:
 
 func _reset_visible() -> void:
 	_written = false
-	_fixture.setup_case(ChainRunFixture.CASES[_selected_case], _seed, _shape, _build_ids, _entry_speed)
+	_fixture.setup_case(_cases()[_selected_case], _seed, _shape, _build_ids, _entry_speed)
+
+
+func _cases() -> Array:
+	return ChainRunFixture.FORK_CASES if _case == "fork" else ChainRunFixture.CASES
 
 
 func _visible_frame() -> void:
@@ -125,7 +129,7 @@ func _visible_frame() -> void:
 	if _pressed(KEY_R):
 		_reset_visible()
 	if _pressed(KEY_TAB):
-		_selected_case = 1 - _selected_case
+		_selected_case = (_selected_case + 1) % _cases().size()
 		_reset_visible()
 	if _pressed(KEY_ESCAPE):
 		_output.close()

@@ -51,6 +51,21 @@ func run() -> void:
 		var gap_z: float = ramps[0].entry_z - 17.0
 		assert_true(gen.support_at(Vector3(0.0, 0.55, gap_z), 0.55).is_empty(), "Gap center cannot become rescue anchor")
 		assert_false(gen.support_at(Vector3(5.125, 0.55, gap_z), 0.55).is_empty(), "Safe bypass has actual support")
+	var forks := gen.plan.records_in_range(0, gen.total_length).filter(func(record): return record.type == "SplitPath")
+	assert_false(forks.is_empty(), "The streaming fixture has a real fork")
+	if not forks.is_empty():
+		var fork: Dictionary = forks[0]
+		var middle := Vector3(0, 2, fork.entry_z - 16.0)
+		gen.update_window(fork.from_m + 16.0, fork.from_m + 16.0)
+		await scene_tree.physics_frame
+		assert_true(gen.has_safe_flight_region(middle), "The loaded fork exposes central airspace")
+		gen.update_window(fork.to_m + 400.0, fork.from_m + 16.0)
+		await scene_tree.physics_frame
+		assert_true(gen.has_safe_flight_region(middle), "Streaming retains the fork around a saved rescue position")
+		var anchor := gen.resolve_respawn_anchor(middle + Vector3.DOWN * 12.0, middle, 0.95)
+		assert_false(gen.rescue_support_at(anchor, 0.95).is_empty(), "Retained fork can rescue onto a real deck")
+		gen.update_window(fork.to_m + 400.0, fork.to_m + 400.0)
+		assert_false(gen.has_safe_flight_region(middle), "An unloaded fork cannot provide a flight envelope")
 	print("STREAM SNAPSHOT chunks=%d entities=%d" % [gen.active_chunks.size(), gen.active_entities.size()])
 	gen.queue_free()
 	other.queue_free()

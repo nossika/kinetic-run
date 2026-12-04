@@ -488,7 +488,7 @@ static func motion_context(entity: Node) -> PhysicsEventContext:
 		return null
 	return origin.context
 
-func observe_airborne(supported: bool, in_safe_region: bool, _delta: float) -> bool:
+func observe_airborne(supported: bool, in_flight_envelope: bool, _delta: float) -> bool:
 	if time_s < suppressed_until:
 		return false
 	if supported:
@@ -496,7 +496,8 @@ func observe_airborne(supported: bool, in_safe_region: bool, _delta: float) -> b
 			_ignited = false
 			_ignition_cancelled = false
 		return false
-	if not in_safe_region:
+	# Flight eligibility is independent of whether there is a deck directly below.
+	if not in_flight_envelope:
 		_ignition_cancelled = true
 		return false
 	if _ignited or _ignition_cancelled or air_time + 0.000001 < BalanceConfig.AIR_IGNITION_DELAY:

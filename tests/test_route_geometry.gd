@@ -1,0 +1,155 @@
+extends TestBase
+
+
+func run() -> void:
+	await test_fork_has_two_surfaces_and_real_gap()
+	await test_central_crossing_keeps_ignition()
+	await test_fork_fall_rescue_returns_supported_anchor()
+	await test_largest_chassis_clear_both_branches_and_cross()
+
+
+func _fork_world() -> Dictionary:
+	var gen := TrackGenerator3D.new()
+	scene_tree.root.add_child(gen)
+	gen.generate_track(20, 1001)
+	var forks := gen.plan.records_in_range(0.0, gen.total_length).filter(func(row): return row.type == "SplitPath")
+	assert_false(forks.is_empty(), "The deterministic plan includes a fork")
+	var record: Dictionary = forks[0]
+	gen.update_window(record.from_m, record.from_m)
+	for entity in gen.active_entities:
+		entity.free()
+	gen.active_entities.clear()
+	await scene_tree.physics_frame
+	return {"gen": gen, "record": record}
+
+
+func test_fork_has_two_surfaces_and_real_gap() -> void:
+	var fixture := await _fork_world()
+	var gen: TrackGenerator3D = fixture.gen
+	var record: Dictionary = fixture.record
+	var ez: float = record.entry_z
+	assert_eq(record.get("branches", []).size(), 2, "Fork records describe both physical routes")
+	assert_eq(record.get("reward_candidates", null), [], "Task 3 defines the empty reward slot contract")
+	for branch in record.branches:
+		var start := RouteGeometry.sample(branch, 0.0)
+		var finish := RouteGeometry.sample(branch, branch.arc_length + 5.0)
+		var middle := RouteGeometry.sample(branch, branch.arc_length * 0.5)
+		assert_eq(start.origin, branch.points[0], "Route samples start on the first point")
+		assert_true(finish.origin.is_equal_approx(branch.points[-1]), "Distance clamps at the far end of the arc")
+		assert_true(branch.arc_length > start.origin.distance_to(finish.origin), "Distance follows the curved route")
+		assert_gt((-middle.basis.z).dot(Vector3.FORWARD), 0.9, "Sample basis faces along the route")
+	for x in [-3.6, 3.6]:
+		for offset in [5.0, 9.0, 14.0, 20.0, 25.0]:
+			assert_false(gen.support_at(Vector3(x, 0.95, ez - offset), 0.95).is_empty(), "Branch supports the largest ball through every section")
+	for offset in [9.0, 14.0, 20.0, 24.0]:
+		assert_true(gen.support_at(Vector3(0, 0.95, ez - offset), 0.95).is_empty(), "Central void has no collision floor or divider")
+		var ray := PhysicsRayQueryParameters3D.create(gen.track_local_to_world(Vector3(0, 3.0, ez - offset)),
+			gen.track_local_to_world(Vector3(0, -1.0, ez - offset)), 1)
+		assert_true(gen.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),
+			"An unfiltered physics ray also misses any hidden divider in the void")
+	for offset in [2.0, 29.0]:
+		assert_false(gen.support_at(Vector3(0, 0.95, ez - offset), 0.95).is_empty(), "Entry and merge reconnect on a wide platform")
+	gen.queue_free()
+	await scene_tree.process_frame
+
+
+func test_central_crossing_keeps_ignition() -> void:
+	var fixture := await _fork_world()
+	var gen: TrackGenerator3D = fixture.gen
+	var ez: float = fixture.record.entry_z
+	var ball := PlayerBall3D.new()
+	gen.add_child(ball)
+	ball.set_physics_process(false)
+	var bus := PhysicsSynergyBus.new()
+	ball.setup(bus)
+	ball.track_reference = gen.get_track_root()
+	ball.safe_flight_provider = func(): return gen.has_safe_flight_region(gen.world_to_track_local(ball.global_position))
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	var thrust := LateralThrustController.new()
+	thrust.apply_vertical_gravity_to_space(gen.get_world_3d().space)
+	ball.reset_for_track(gen.track_local_to_world(Vector3(-3.65, 0.9, ez - 10.0)))
+	ball.safe_floor_y = 0.0
+	ball.linear_velocity = ball.get_track_basis() * Vector3(8.9, 10.8, -8.0)
+	var ignitions: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "air_ignition" and receipt.get("applied_delta_v", 0.0) > 0.0:
+			ignitions.append(receipt))
+	var crossed_gap := false
+	var landed := false
+	for _frame in range(80):
+		await scene_tree.physics_frame
+		var local := gen.world_to_track_local(ball.global_position)
+		crossed_gap = crossed_gap or (absf(local.x) < 0.5 and local.y > 1.0)
+		if crossed_gap and local.x > 2.0 and local.y < 0.75 and not gen.support_at(local, ball.current_radius).is_empty():
+			landed = true
+			break
+		ball.step_ball(1.0 / 60.0, 0.0)
+	assert_true(crossed_gap, "The real Jolt arc goes through the central airspace")
+	assert_true(landed, "Crossing reaches actual support on the other branch")
+	assert_eq(ignitions.size(), 1, "The central crossing qualifies for exactly one ignition")
+	assert_false(gen.has_safe_flight_region(Vector3(0, -0.5, ez - 15.0)), "A ball below the fork is no longer in useful flight")
+	assert_false(gen.has_safe_flight_region(Vector3(0, 2.0, gen.finish_z - 1.0)), "Flight beyond the finish is suppressed")
+	gen.queue_free()
+	await scene_tree.process_frame
+
+
+func test_fork_fall_rescue_returns_supported_anchor() -> void:
+	var fixture := await _fork_world()
+	var gen: TrackGenerator3D = fixture.gen
+	var ez: float = fixture.record.entry_z
+	var fall := Vector3(0, -9, ez - 16.0)
+	var stale := Vector3(0, 1.15, ez - 14.0)
+	var anchor := gen.resolve_respawn_anchor(fall, stale, 0.95)
+	assert_false(gen.support_at(anchor, 0.95).is_empty(), "Rescue chooses a ray-verified floor")
+	assert_true(anchor.z >= stale.z, "Rescue does not jump ahead of the saved progress")
+	assert_false(anchor.is_equal_approx(stale), "The saved position over the void cannot be reused")
+	var ball := PlayerBall3D.new()
+	gen.add_child(ball)
+	ball.set_physics_process(false)
+	var bus := PhysicsSynergyBus.new()
+	ball.setup(bus)
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	ball.track_reference = gen.get_track_root()
+	ball.safe_flight_provider = func(): return gen.has_safe_flight_region(gen.world_to_track_local(ball.global_position))
+	ball.reset_for_track(gen.track_local_to_world(Vector3(0, 0.8, ez - 16.0)))
+	ball.last_safe_pos = stale
+	ball.safe_floor_y = 0.0
+	ball.linear_velocity = Vector3.ZERO
+	var receipts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	for _frame in range(90):
+		await scene_tree.physics_frame
+		ball.step_ball(1.0 / 60.0, 0.0)
+		if ball.is_respawning:
+			break
+	assert_true(ball.is_respawning, "A stationary ball over the real void falls into normal rescue")
+	assert_false(gen.rescue_support_at(ball.last_safe_pos, ball.current_radius).is_empty(), "Live rescue records actual fork support")
+	assert_false(receipts.any(func(r): return r.source_id == "air_ignition" and r.get("applied_delta_v", 0.0) > 0),
+		"A genuine fall grants no ignition receipt")
+	ball.step_ball(PlayerBall3D.RESPAWN_DURATION + 0.01, 0.0)
+	var respawn := gen.world_to_track_local(ball.global_position)
+	assert_false(ball.is_respawning, "Rescue restores normal physics")
+	assert_false(gen.rescue_support_at(respawn - Vector3.UP * 1.2, ball.current_radius).is_empty(),
+		"The resumed ball is placed over collision support")
+	gen.queue_free()
+	await scene_tree.process_frame
+
+
+func test_largest_chassis_clear_both_branches_and_cross() -> void:
+	var fixture := ChainRunFixture.new()
+	scene_tree.root.add_child(fixture)
+	var cards: Array[String] = ["wide_shell", "wide_shell", "wide_shell", "wide_shell", "wide_shell", "wide_shell"]
+	for shape in ChainRunFixture.SHAPES:
+		for case_id in ChainRunFixture.FORK_CASES:
+			fixture.setup_case(case_id, 1001, shape, cards, 12.0)
+			while not fixture.is_finished():
+				await scene_tree.physics_frame
+			var result := fixture.sample_result()
+			assert_approx(fixture.player_ball.current_radius, float(StatSheet.STAT_DEFS.radius.max), 0.0001, "%s uses the maximum real radius" % shape)
+			assert_true(result.completed, "%s/%s reaches the merge with its actual collision shape" % [shape, case_id])
+			assert_eq(result.falls, 0, "Maximum chassis clears without rescue")
+			assert_eq(result.contacted_branch, "left" if case_id == "fork_left" else "right", "Jolt reports support on the intended real branch")
+			if case_id == "fork_cross":
+				assert_true(result.crossed_gap, "The offset trajectory traverses the actual void before landing")
+	fixture.queue_free()
+	await scene_tree.process_frame

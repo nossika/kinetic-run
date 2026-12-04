@@ -2,6 +2,7 @@ class_name ChainRunFixture
 extends Node3D
 
 const CASES := ["encounter_hit", "encounter_bypass"]
+const FORK_CASES := ["fork_left", "fork_right", "fork_cross"]
 const SHAPES := ["sphere", "rugby", "capsule_roller"]
 const EXIT_Z := -26.0
 const TIMEOUT_S := 8.0
@@ -26,8 +27,12 @@ var _thrust := LateralThrustController.new()
 var _camera: Camera3D
 var _label: Label
 var _layout: Dictionary
+var _fork_record: Dictionary
+var _exit_z := EXIT_Z
 var _result: Dictionary
 var _elapsed := 0.0
+var _fork_crossed_gap := false
+var _fork_touched_branch := ""
 var _previous_position: Vector3
 var _previous_forward_speed := 0.0
 var _axis := 0.0
@@ -55,28 +60,27 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	_burst_sequence = 0
 	_processed_bursts.clear()
 	_entities.clear()
+	_fork_record = {}
+	_fork_crossed_gap = false
+	_fork_touched_branch = ""
+	var is_fork := case_id in FORK_CASES
+	_exit_z = -RouteGeometry.MERGE_OFFSET if is_fork else EXIT_Z
 	telemetry.reset_run()
-	telemetry.begin_level(1, absf(EXIT_Z - START_Z))
+	telemetry.begin_level(1, absf(_exit_z - START_Z))
 	_result = {"case_id": case_id, "seed": seed_value, "shape": shape, "build_ids": build_ids.duplicate(),
 		"layout_version": LAYOUT_VERSION, "measurement_version": MEASUREMENT_VERSION,
 		"entry_speed": entry_speed, "entry_offset": entry_offset, "input": "manual" if manual_input else "single_side_thrust",
 		"completed": false, "elapsed_s": 0.0, "exit_speed": null, "falls": 0, "unique_chain_targets": 0,
 		"chain_target_ids": [], "status": "running"}
+	if is_fork:
+		_result.layout_version = "fork-v1-fixed-ribbons"
+		_result.input = "manual" if manual_input else "fixed_lane_steering"
 
-	_make_box("deck", Vector3(0, -0.3, -13), Vector3(DECK_HALF_WIDTH * 2.0, 0.6, 32), Color("#e6caaa"))
-	_make_box("entry", Vector3(0, 0.006, START_Z), Vector3(DECK_HALF_WIDTH * 2.0, 0.012, 0.14), Color("#526164"), false)
-	_make_box("exit", Vector3(0, 0.006, EXIT_Z), Vector3(DECK_HALF_WIDTH * 2.0, 0.012, 0.2), Color("#397a63"), false)
-	# The open bypass crosses an ordinary static slime strip, not a synthetic time penalty.
-	_add_entity(TrackEntityFactory.create_slime_zone(Vector3(-3.1, 0.12, -14.0), Vector2(4.5, 6.0)), "encounter:bypass-slime")
-	var origin := Vector3(1.45, 0.68, -8.0)
-	monster = TrackEntityFactory.create_chain_monster(origin, {"patrol_origin": origin, "patrol_half_range": 1.2})
-	monster.seed_patrol(RunState.derive_track_seed(seed_value, 1), "encounter:burst")
 	_reaction = ChainReactionController.new()
-	monster.reaction_controller = _reaction
-	_add_entity(monster, "encounter:burst")
-	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(0.9, 0.79, -11.2)), "encounter:pin-a")
-	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(1.65, 0.79, -12.4)), "encounter:pin-b")
-	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(2.4, 0.79, -11.6)), "encounter:pin-c")
+	if is_fork:
+		_build_fork()
+	else:
+		_build_encounter(seed_value)
 
 	player_ball = PlayerBall3D.new()
 	_stage.add_child(player_ball)
@@ -85,7 +89,7 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	player_ball.setup(bus)
 	player_ball.track_reference = _track
 	player_ball.wave_entities_provider = func(): return _entities
-	player_ball.safe_flight_provider = func(): return absf(_track.to_local(player_ball.global_position).x) < DECK_HALF_WIDTH
+	player_ball.safe_flight_provider = _in_safe_air
 	for starter in StarterBallCatalog.roll_starter_balls(seed_value):
 		if starter.shape_type == shape:
 			player_ball.apply_starter_ball(starter)
@@ -97,6 +101,14 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 			bus.apply_upgrade(upgrade)
 	_thrust.apply_vertical_gravity_to_space(get_world_3d().space)
 	var entry := Vector3(entry_offset, bus.stats.get_stat("radius") + 0.015, START_Z)
+	if case_id == "fork_cross":
+		entry.x -= 3.65 + _cross_launch_adjustment() * 0.30
+		entry.y += 0.42
+	_result["build_ranks"] = {}
+	for id in build_ids:
+		_result.build_ranks[id] = bus.get_upgrade_count(id)
+	_result["initial_radius"] = bus.stats.get_stat("radius")
+	_result["initial_mass"] = bus.stats.get_stat("mass")
 	player_ball.reset_for_track(_track.to_global(entry))
 	player_ball.freeze = true
 	player_ball.linear_velocity = Vector3.ZERO
@@ -105,6 +117,8 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 			entity.freeze = true
 			entity.set_physics_process(false)
 	player_ball.normalized_event.connect(_observe_event)
+	if is_fork:
+		player_ball.contact_snapshot.connect(_observe_branch_contact)
 	player_ball.respawn_state_changed.connect(func(active):
 		if active:
 			telemetry.record_event("fall", "player")
@@ -116,9 +130,10 @@ func setup_case(case_id: String, seed_value: int, shape: String, build_ids: Arra
 	var positions := {}
 	for entity in _entities:
 		positions[PhysicsEventGate.stable_id(entity)] = entity.position
-	_layout = {"version": LAYOUT_VERSION, "positions": positions, "patrol_direction": monster.initial_direction,
-		"patrol_range": monster.patrol_half_range, "patrol_axis": monster.patrol_axis,
-		"entry": entry, "exit_z": EXIT_Z}
+	_layout = {"version": _result.layout_version, "positions": positions, "entry": entry, "exit_z": _exit_z}
+	if is_instance_valid(monster):
+		_layout.merge({"patrol_direction": monster.initial_direction, "patrol_range": monster.patrol_half_range,
+			"patrol_axis": monster.patrol_axis})
 	if DisplayServer.get_name() != "headless":
 		_setup_view()
 	set_physics_process(true)
@@ -148,13 +163,16 @@ func _physics_process(delta: float) -> void:
 		return
 	var local := _track.to_local(player_ball.global_position)
 	var speed := player_ball.linear_velocity.dot(-_track.global_basis.z)
+	if not _fork_record.is_empty():
+		_observe_fork(local)
 	_timed_steps += 1
 	if _timed_steps == 1:
 		_result["first_step"] = {"t": delta, "position": _point(local), "velocity": _local_velocity()}
-	if _previous_position.z > EXIT_Z and local.z <= EXIT_Z and not player_ball.is_respawning:
-		var fraction := inverse_lerp(_previous_position.z, local.z, EXIT_Z)
+	if _previous_position.z > _exit_z and local.z <= _exit_z and not player_ball.is_respawning:
+		var fraction := inverse_lerp(_previous_position.z, local.z, _exit_z)
 		var crossing := _previous_position.lerp(local, fraction)
-		if absf(crossing.x) <= DECK_HALF_WIDTH and crossing.y >= 0.0 and crossing.y <= 3.0:
+		var half_width := DECK_HALF_WIDTH if _fork_record.is_empty() else RouteGeometry.HALF_DECK
+		if absf(crossing.x) <= half_width and crossing.y >= 0.0 and crossing.y <= 3.0:
 			_elapsed += fraction * delta
 			_finish("completed", crossing, lerpf(_previous_forward_speed, speed, fraction))
 			return
@@ -179,7 +197,12 @@ func _launch(delta: float) -> void:
 	player_ball.reset_for_track(_track.to_global(_layout.entry))
 	var speed: float = _result.entry_speed
 	player_ball.linear_velocity = -_track.global_basis.z * speed
+	if _result.case_id == "fork_cross":
+		# Controlled launch condition for probing existing free flight, not a track jump gate.
+		player_ball.linear_velocity += _track.global_basis * Vector3(8.9 - _cross_launch_adjustment() * 0.225, 10.8, 0.0)
+		player_ball.safe_floor_y = 0.0
 	player_ball.angular_velocity = -_track.global_basis.x * (speed / player_ball.current_radius)
+	_result["initial_velocity"] = _local_velocity()
 	player_ball._saved_velocity_pre_step = player_ball.linear_velocity
 	_previous_position = _track.to_local(player_ball.global_position)
 	_previous_forward_speed = player_ball.linear_velocity.dot(-_track.global_basis.z)
@@ -208,8 +231,20 @@ func _input_axis() -> float:
 		var left := Input.is_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A)
 		var right := Input.is_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D)
 		return float(int(right) - int(left))
+	if not _fork_record.is_empty():
+		if _result.case_id == "fork_cross" and _elapsed < 0.82:
+			return 0.0
+		var side := -1.0 if _result.case_id == "fork_left" else 1.0
+		var position_x := _track.to_local(player_ball.global_position).x
+		var speed_x := player_ball.linear_velocity.dot(_track.global_basis.x)
+		return snappedf(clampf((side * 3.8 - position_x) * 0.75 - speed_x * 0.25, -1.0, 1.0), 0.05)
 	var hit: bool = _result.case_id == "encounter_hit"
 	return (0.32 if hit else -0.78) if _elapsed < (0.30 if hit else 0.45) else 0.0
+
+
+func _cross_launch_adjustment() -> float:
+	# Slow forward entry takes longer to reach the opening; start farther across the deck.
+	return clampf(12.0 - float(_result.entry_speed), 0.0, 4.0)
 
 
 func _enqueue_burst(ctx: PhysicsEventContext, source: ChainMonster) -> void:
@@ -247,6 +282,9 @@ func _finish(status: String, local: Vector3, speed: float) -> void:
 		"exit_speed": speed if completed else null, "falls": summary.falls, "unique_chain_targets": ids.size(),
 		"chain_target_ids": ids, "final_position": _point(local), "final_forward_speed": speed,
 		"timeline": _timeline.duplicate(true)}, true)
+	if not _fork_record.is_empty():
+		_result["crossed_gap"] = _fork_crossed_gap
+		_result["contacted_branch"] = _fork_touched_branch
 	_stage.process_mode = Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(_label):
 		_label.text += "\n%s: %.2f s  /  %.2f m/s  /  %d chain targets" % [status, _elapsed, speed, ids.size()]
@@ -266,6 +304,60 @@ func _add_entity(entity: Node3D, id: String) -> void:
 	entity.set_meta("entity_id", id)
 	_track.add_child(entity)
 	_entities.append(entity)
+
+
+func _build_encounter(seed_value: int) -> void:
+	_make_box("deck", Vector3(0, -0.3, -13), Vector3(DECK_HALF_WIDTH * 2.0, 0.6, 32), Color("#e6caaa"))
+	_make_box("entry", Vector3(0, 0.006, START_Z), Vector3(DECK_HALF_WIDTH * 2.0, 0.012, 0.14), Color("#526164"), false)
+	_make_box("exit", Vector3(0, 0.006, EXIT_Z), Vector3(DECK_HALF_WIDTH * 2.0, 0.012, 0.2), Color("#397a63"), false)
+	_add_entity(TrackEntityFactory.create_slime_zone(Vector3(-3.1, 0.12, -14.0), Vector2(4.5, 6.0)), "encounter:bypass-slime")
+	var origin := Vector3(1.45, 0.68, -8.0)
+	monster = TrackEntityFactory.create_chain_monster(origin, {"patrol_origin": origin, "patrol_half_range": 1.2})
+	monster.seed_patrol(RunState.derive_track_seed(seed_value, 1), "encounter:burst")
+	monster.reaction_controller = _reaction
+	_add_entity(monster, "encounter:burst")
+	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(0.9, 0.79, -11.2)), "encounter:pin-a")
+	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(1.65, 0.79, -12.4)), "encounter:pin-b")
+	_add_entity(TrackEntityFactory.create_wooden_pin(Vector3(2.4, 0.79, -11.6)), "encounter:pin-c")
+
+
+func _build_fork() -> void:
+	monster = null
+	_fork_record = {"type": "SplitPath", "length": RouteGeometry.FORK_LENGTH, "entry_z": START_Z,
+		"exit_z": START_Z - RouteGeometry.FORK_LENGTH, "branches": RouteGeometry.fixed_fork(START_Z)}
+	var chunk := TrackChunkBase.new()
+	_track.add_child(chunk)
+	chunk.build_from_record(_fork_record)
+	_make_box("entry", Vector3(0, 0.006, START_Z), Vector3(12.5, 0.012, 0.14), Color("#526164"), false)
+	_make_box("merge", Vector3(0, 0.006, _exit_z), Vector3(12.5, 0.012, 0.2), Color("#397a63"), false)
+
+
+func _in_safe_air() -> bool:
+	var local := _track.to_local(player_ball.global_position)
+	if not _fork_record.is_empty():
+		return local.z > _exit_z and RouteGeometry.contains_flight(local, _fork_record)
+	return absf(local.x) < DECK_HALF_WIDTH
+
+
+func _observe_fork(local: Vector3) -> void:
+	if local.z >= -RouteGeometry.ENTRY_LENGTH or local.z <= _exit_z:
+		return
+	var sides := []
+	for branch in _fork_record.branches:
+		var section := RouteGeometry.branch_section(branch, local.z)
+		if not section.is_empty():
+			sides.append(section.center.x + float(section.width) * (0.5 if branch.id == "left" else -0.5))
+	if sides.size() == 2 and local.x > sides[0] and local.x < sides[1] and local.y >= RouteGeometry.MIN_FLIGHT_HEIGHT:
+		_fork_crossed_gap = true
+
+
+func _observe_branch_contact(ctx: PhysicsEventContext) -> void:
+	if _fork_touched_branch != "" or ctx.kind != "floor" or ctx.source_node == null:
+		return
+	var body := ctx.source_node.get_ref() as StaticBody3D
+	if body != null and body.has_meta("fork_branch"):
+		_fork_touched_branch = body.get_meta("fork_branch")
+		_note("branch_contact", player_ball.global_position, {"branch": _fork_touched_branch})
 
 
 func _make_box(label: String, at: Vector3, size: Vector3, color: Color, solid: bool = true) -> void:
@@ -303,9 +395,14 @@ func _setup_view() -> void:
 	_label.text = "%s | A/D or arrows: thrust | R: reset | Tab: switch case | Esc: quit" % _result.case_id
 	canvas.add_child(_label)
 	_update_view()
+	if not _fork_record.is_empty():
+		_result["entry_camera_frames_fork"] = [-RouteGeometry.ENTRY_LENGTH, _exit_z].all(func(z: float):
+			return [-RouteGeometry.HALF_DECK, RouteGeometry.HALF_DECK].all(func(x: float):
+				return _camera.is_position_in_frustum(_track.to_global(Vector3(x, 0.0, z)))))
 
 
 func _update_view() -> void:
 	var pos := _track.to_local(player_ball.global_position)
-	_camera.global_position = _track.to_global(Vector3(pos.x * 0.35, 7.5, pos.z + 7.0))
-	_camera.look_at(_track.to_global(Vector3(pos.x * 0.35, 0.5, pos.z - 5.0)))
+	var overview := not _fork_record.is_empty()
+	_camera.global_position = _track.to_global(Vector3(pos.x * 0.35, 10.0 if overview else 7.5, pos.z + 7.0))
+	_camera.look_at(_track.to_global(Vector3(pos.x * 0.35, 0.5, pos.z - (11.0 if overview else 5.0))))

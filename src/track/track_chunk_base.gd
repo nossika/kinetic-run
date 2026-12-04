@@ -10,6 +10,20 @@ var entry_z: float = 0.0
 var exit_z: float = -26.0
 
 
+func build_from_record(record: Dictionary) -> void:
+	if record.type == "SafeStraight":
+		build_safe_straight(record.entry_z, record.length)
+	elif record.type == "SplitPath" and not record.get("branches", []).is_empty():
+		chunk_type = record.type
+		entry_z = record.entry_z
+		length = record.length
+		exit_z = entry_z - length
+		position = Vector3(0, 0, entry_z)
+		_build_split_path(record.branches)
+	else:
+		build_chunk(record.type, record.entry_z)
+
+
 func build_chunk(p_type: String, p_entry_z: float) -> void:
 	chunk_type = p_type
 	entry_z = p_entry_z
@@ -26,8 +40,8 @@ func build_chunk(p_type: String, p_entry_z: float) -> void:
 			length = 24.0
 			_build_narrow_bridge()
 		"SplitPath":
-			length = 32.0
-			_build_split_path()
+			length = RouteGeometry.FORK_LENGTH
+			_build_split_path(RouteGeometry.fixed_fork(entry_z, length))
 		"RampGap":
 			length = 28.0
 			_build_ramp_gap()
@@ -379,22 +393,58 @@ func _build_narrow_bridge() -> void:
 			add_child(trim)
 
 
-func _build_split_path() -> void:
-	_add_floor_slab(
-		Vector3(0.0, -FLOOR_THICKNESS * 0.5, -length * 0.5),
-		Vector3(STANDARD_WIDTH + 1.5, FLOOR_THICKNESS, length),
-		Color(0.99, 0.97, 0.93)
-	)
+func _build_split_path(branches: Array) -> void:
+	var points: PackedVector3Array = branches[0].points
+	var entry_platform := entry_z - points[0].z
+	var merge_platform := points[-1].z - (entry_z - length)
+	var color := Color(0.99, 0.97, 0.93)
+	_add_floor_slab(Vector3(0, -FLOOR_THICKNESS * 0.5, -entry_platform * 0.5),
+		Vector3(STANDARD_WIDTH, FLOOR_THICKNESS, entry_platform), color)
+	_add_floor_slab(Vector3(0, -FLOOR_THICKNESS * 0.5, -length + merge_platform * 0.5),
+		Vector3(STANDARD_WIDTH, FLOOR_THICKNESS, merge_platform), color)
+	for branch in branches:
+		_add_route_deck(branch, Color(0.85, 0.94, 0.88) if branch.id == "left" else Color(0.98, 0.90, 0.78))
 	var rail_col := Color(0.18, 0.68, 0.64)
-	_add_guard_rail(Vector3(-7.2, 0.52, -length * 0.5), Vector3(0.46, 1.04, length), rail_col)
-	_add_guard_rail(Vector3(7.2, 0.52, -length * 0.5), Vector3(0.46, 1.04, length), rail_col)
-	_add_guard_rail(
-		Vector3(0.0, 0.62, -length * 0.5),
-		Vector3(1.6, 1.24, 20.0),
-		Color(0.92, 0.44, 0.30),
-		0.0,
-		false
-	)
+	for side in [-1, 1]:
+		_add_guard_rail(Vector3(side * 6.45, 0.52, -length * 0.5), Vector3(0.46, 1.04, length), rail_col)
+
+
+func _add_route_deck(branch: Dictionary, color: Color) -> void:
+	var points: PackedVector3Array = branch.points
+	var widths: PackedFloat32Array = branch.widths
+	var faces := PackedVector3Array()
+	var depth := Vector3.DOWN * FLOOR_THICKNESS
+	for i in range(points.size() - 1):
+		var a := points[i] - Vector3(0, 0, entry_z) - Vector3.RIGHT * widths[i] * 0.5
+		var b := a + Vector3.RIGHT * widths[i]
+		var c := points[i + 1] - Vector3(0, 0, entry_z) + Vector3.RIGHT * widths[i + 1] * 0.5
+		var d := c - Vector3.RIGHT * widths[i + 1]
+		_add_deck_quad(faces, a, d, c, b)
+		_add_deck_quad(faces, a + depth, b + depth, c + depth, d + depth)
+		_add_deck_quad(faces, a, a + depth, d + depth, d)
+		_add_deck_quad(faces, b, c, c + depth, b + depth)
+	var body := StaticBody3D.new()
+	body.set_meta("fork_branch", branch.id)
+	body.physics_material_override = MaterialLibrary.high_friction_physics(0.88, 0.12)
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for vertex in faces:
+		surface.add_vertex(vertex)
+	surface.generate_normals()
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = surface.commit()
+	mesh.material_override = MaterialLibrary.make_silicone_soft_material(color)
+	body.add_child(mesh)
+	add_child(body)
+
+
+func _add_deck_quad(faces: PackedVector3Array, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	faces.append_array(PackedVector3Array([a, b, c, a, c, d]))
 
 
 func _build_ramp_gap() -> void:
