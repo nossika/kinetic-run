@@ -17,6 +17,7 @@ const MIN_BLOOM_RING_CLEARANCE: float = 2.80
 
 var active_chunks: Array[TrackChunkBase] = []
 var active_entities: Array[Node3D] = []
+var chain_reaction_controller := ChainReactionController.new()
 var finish_z: float = -130.0
 var total_length: float = 130.0
 
@@ -32,6 +33,10 @@ var _bloom_rank := 0
 var _bloom_granted: Dictionary = {}
 var _bloom_spawned: Dictionary = {}
 var _trail_attempted: Dictionary = {}
+
+
+func _init() -> void:
+	chain_reaction_controller.detonated.connect(_on_chain_monster_detonated)
 
 
 func get_track_root() -> Node3D:
@@ -59,6 +64,7 @@ func world_to_track_local(world_pos: Vector3) -> Vector3:
 
 
 func clear_track() -> void:
+	chain_reaction_controller.reset_level()
 	_bloom_enabled = false
 	_bloom_rank = 0
 	_bloom_granted.clear()
@@ -305,6 +311,8 @@ func _on_goal_body_entered(body: Node) -> void:
 
 
 func _spawn_entity(ent: Node3D) -> void:
+	if ent is ChainMonster:
+		ent.reaction_controller = chain_reaction_controller
 	_track_root.add_child(ent)
 	active_entities.append(ent)
 	if ent is ExplosiveBarrel:
@@ -317,10 +325,15 @@ func _on_barrel_exploded(event: PhysicsEventContext, source: ExplosiveBarrel) ->
 	barrel_detonated.emit(event, source)
 
 
+func _on_chain_monster_detonated(_event: PhysicsEventContext, source: ChainMonster) -> void:
+	mark_consumed(source)
+
+
 func mark_consumed(entity: Node3D) -> void:
 	var entity_id := String(entity.get_meta("entity_id", ""))
 	if not entity_id.is_empty():
-		_consumed_ids[entity_id] = BalanceConfig.START_Z - entity.position.z
+		var spawn_z: float = entity.patrol_origin.z if entity is ChainMonster else entity.position.z
+		_consumed_ids[entity_id] = BalanceConfig.START_Z - spawn_z
 
 
 func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:

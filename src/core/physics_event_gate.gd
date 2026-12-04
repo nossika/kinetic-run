@@ -111,6 +111,17 @@ static func stable_id(entity: Node) -> String:
 		return ""
 	return String(entity.get_meta("entity_id", String(entity.get_path()) if entity.is_inside_tree() else entity.name))
 
+static func is_chain_contact_target(entity: Node) -> bool:
+	return is_instance_valid(entity) and entity is RigidBody3D and not entity is PlayerBall3D \
+		and not entity.is_queued_for_deletion() and entity.has_method("apply_shockwave")
+
+static func has_player_owner(ctx: PhysicsEventContext) -> bool:
+	return ctx.source_kind != "environment" and ctx.owner != null and ctx.owner.get_ref() is PlayerBall3D
+
+static func record_environment_displacement(entity: Node, tick: int) -> void:
+	if not entity.has_meta("environment_displacement_tick"):
+		entity.set_meta("environment_displacement_tick", tick)
+
 static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: RigidBody3D) -> void:
 	motion_context(entity)
 	for i in range(state.get_contact_count()):

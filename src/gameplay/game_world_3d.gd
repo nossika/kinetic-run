@@ -116,6 +116,7 @@ func _setup_world_nodes() -> void:
 	track_generator.name = "TrackGenerator3D"
 	track_generator.finish_crossed.connect(on_finish_line_crossed)
 	track_generator.barrel_detonated.connect(_on_barrel_detonated)
+	track_generator.chain_reaction_controller.detonated.connect(_on_chain_monster_detonated)
 	track_generator.bonus_ring_collected.connect(_on_bonus_ring_collected)
 	add_child(track_generator)
 
@@ -385,6 +386,7 @@ func simulate_race_step(delta: float) -> void:
 	var lat_mult := synergy_bus.stats.get_stat("tilt_lateral_force_mult")
 	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne(), synergy_bus.stats.get_stat("air_control"))
 	player_ball.step_ball(delta, thrust_controller.current_axis, lat_accel)
+	track_generator.chain_reaction_controller.advance(delta)
 
 	var spd := player_ball.linear_velocity.length()
 	var ek := 0.5 * player_ball.mass * spd * spd
@@ -535,6 +537,15 @@ func _on_bonus_ring_collected(ring: AerialBonusRing) -> void:
 func _on_target_smashed(_world_pos: Vector3) -> void:
 	run_state.record_smash(1)
 	chase_camera.add_shake(0.22)
+
+
+func _on_chain_monster_detonated(event: PhysicsEventContext, source: ChainMonster) -> void:
+	telemetry.record_event(event.event_name, event.entity_id)
+	player_ball.effect_queue.enqueue_wave({
+		"source_id": PhysicsEventContext.CHAIN_BURST, "source_node": weakref(source),
+		"position": event.world_pos, "radius": event.wave_radius,
+		"impulse_ns": event.wave_impulse, "event_context": event,
+	})
 
 
 func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -> void:

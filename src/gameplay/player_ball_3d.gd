@@ -601,6 +601,10 @@ func _flush_pending_contact_events() -> void:
 				_launch_ramp_timer = SURFACE_SUPPORT_GRACE
 			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
 				_landing_context = ctx
+		elif collider is ChainMonster:
+			ctx.owner = weakref(self)
+			if not collider.try_contact_knockdown(raw.impulse.length(), ctx):
+				continue
 		elif ctx.kind in ["movable", "heavy"]:
 			if collider is AerialBlocker:
 				if raw.impulse.length() >= collider.untether_impulse:

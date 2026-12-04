@@ -79,6 +79,13 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 				continue
 			if target.id == ctx.entity_id:
 				continue
+			if ctx.kind == PhysicsEventContext.CHAIN_BURST and entity is ExplosiveBarrel:
+				# A natural burst may push a barrel, but must not invoke its boost facility.
+				var offset: Vector3 = target.position - ctx.world_pos
+				var falloff := clampf(1.0 - offset.length() / maxf(0.001, ctx.wave_radius), 0.0, 1.0)
+				var available := maxf(0.0, BalanceConfig.MAX_DEBRIS_SPEED - entity.linear_velocity.length())
+				entity.apply_central_impulse(offset.normalized() * minf(falloff * ctx.wave_impulse, available * entity.mass))
+				continue
 			var target_ctx := ctx.copy_context()
 			target_ctx.target_position_snapshot = target.position
 			entity.apply_shockwave(target_ctx, ctx.wave_impulse)

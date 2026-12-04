@@ -34,6 +34,13 @@ static func create_bouncer_slime(pos: Vector3, patrol_half_w: float = 3.5) -> Bo
 	return n
 
 
+static func create_chain_monster(pos: Vector3, spec: Dictionary) -> ChainMonster:
+	var n := ChainMonster.new()
+	n.position = pos
+	n.configure(spec)
+	return n
+
+
 static func create_shield_brute(pos: Vector3) -> ShieldBrute:
 	var n := ShieldBrute.new()
 	n.position = pos

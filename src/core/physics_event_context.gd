@@ -1,6 +1,8 @@
 class_name PhysicsEventContext
 extends RefCounted
 
+const CHAIN_BURST := "chain_burst"
+
 var source_node: WeakRef
 var target_position_snapshot: Variant = null
 var owner: WeakRef
