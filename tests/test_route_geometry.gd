@@ -4,8 +4,11 @@ extends TestBase
 func run() -> void:
 	await test_fork_has_two_surfaces_and_real_gap()
 	await test_central_crossing_keeps_ignition()
+	await test_central_crossing_keeps_ignition(true)
+	await test_unreachable_central_flight_cannot_ignite()
 	await test_fork_fall_rescue_returns_supported_anchor()
 	await test_largest_chassis_clear_both_branches_and_cross()
+	await test_generated_fork_probe_keeps_real_encounter()
 
 
 func _fork_world() -> Dictionary:
@@ -53,7 +56,7 @@ func test_fork_has_two_surfaces_and_real_gap() -> void:
 	await scene_tree.process_frame
 
 
-func test_central_crossing_keeps_ignition() -> void:
+func test_central_crossing_keeps_ignition(toward_merge: bool = false) -> void:
 	var fixture := await _fork_world()
 	var gen: TrackGenerator3D = fixture.gen
 	var ez: float = fixture.record.entry_z
@@ -67,28 +70,80 @@ func test_central_crossing_keeps_ignition() -> void:
 	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
 	var thrust := LateralThrustController.new()
 	thrust.apply_vertical_gravity_to_space(gen.get_world_3d().space)
-	ball.reset_for_track(gen.track_local_to_world(Vector3(-3.65, 0.9, ez - 10.0)))
+	var entry := Vector3(0, 1.6, ez - 15.0) if toward_merge else Vector3(-3.65, 0.9, ez - 10.0)
+	ball.reset_for_track(gen.track_local_to_world(entry))
 	ball.safe_floor_y = 0.0
-	ball.linear_velocity = ball.get_track_basis() * Vector3(8.9, 10.8, -8.0)
+	ball.linear_velocity = ball.get_track_basis() * (Vector3(0, 10.8, -14.0) if toward_merge else Vector3(8.9, 10.8, -8.0))
 	var ignitions: Array[Dictionary] = []
+	var timeline: Array[Dictionary] = []
+	var clock := [0.0]
+	ball.contact_snapshot.connect(func(ctx):
+		var point := gen.world_to_track_local(ctx.world_pos)
+		var intended := point.z <= ez - RouteGeometry.MERGE_OFFSET if toward_merge else point.x > 2.0
+		if ctx.kind == "floor" and intended and not timeline.any(func(row): return row.kind == "landing"):
+			timeline.append({"kind": "landing", "t": clock[0], "position": point}))
 	ball.effect_receipt.connect(func(receipt):
 		if receipt.source_id == "air_ignition" and receipt.get("applied_delta_v", 0.0) > 0.0:
-			ignitions.append(receipt))
+			ignitions.append(receipt)
+			timeline.append({"kind": "ignition", "t": clock[0], "position": gen.world_to_track_local(ball.global_position)}))
 	var crossed_gap := false
-	var landed := false
-	for _frame in range(80):
+	for frame in range(80):
 		await scene_tree.physics_frame
+		clock[0] = (frame + 1) / 60.0
 		var local := gen.world_to_track_local(ball.global_position)
-		crossed_gap = crossed_gap or (absf(local.x) < 0.5 and local.y > 1.0)
-		if crossed_gap and local.x > 2.0 and local.y < 0.75 and not gen.support_at(local, ball.current_radius).is_empty():
-			landed = true
-			break
+		if not crossed_gap and local.y > 1.0:
+			var left := RouteGeometry.branch_section(fixture.record.branches[0], local.z)
+			var right := RouteGeometry.branch_section(fixture.record.branches[1], local.z)
+			if not left.is_empty() and not right.is_empty() and local.x > left.center.x + left.width * 0.5 \
+					and local.x < right.center.x - right.width * 0.5:
+				crossed_gap = true
+				timeline.append({"kind": "gap_entry", "t": clock[0], "position": local})
 		ball.step_ball(1.0 / 60.0, 0.0)
+		if timeline.any(func(row): return row.kind == "landing"):
+			break
 	assert_true(crossed_gap, "The real Jolt arc goes through the central airspace")
-	assert_true(landed, "Crossing reaches actual support on the other branch")
 	assert_eq(ignitions.size(), 1, "The central crossing qualifies for exactly one ignition")
+	assert_eq(timeline.map(func(row): return row.kind), ["gap_entry", "ignition", "landing"],
+		"The same Jolt timeline enters the gap, ignites, and contacts the intended deck")
+	print("FORK FLIGHT %s %s" % ["merge" if toward_merge else "opposite", timeline])
 	assert_false(gen.has_safe_flight_region(Vector3(0, -0.5, ez - 15.0)), "A ball below the fork is no longer in useful flight")
 	assert_false(gen.has_safe_flight_region(Vector3(0, 2.0, gen.finish_z - 1.0)), "Flight beyond the finish is suppressed")
+	gen.queue_free()
+	await scene_tree.process_frame
+
+
+func test_unreachable_central_flight_cannot_ignite() -> void:
+	var fixture := await _fork_world()
+	var gen: TrackGenerator3D = fixture.gen
+	var ez: float = fixture.record.entry_z
+	var ball := PlayerBall3D.new()
+	gen.add_child(ball)
+	ball.set_physics_process(false)
+	var bus := PhysicsSynergyBus.new()
+	ball.setup(bus)
+	ball.track_reference = gen.get_track_root()
+	ball.safe_flight_provider = func(): return gen.has_safe_flight_region(gen.world_to_track_local(ball.global_position))
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	LateralThrustController.new().apply_vertical_gravity_to_space(gen.get_world_3d().space)
+	ball.reset_for_track(gen.track_local_to_world(Vector3(0, 1.6, ez - 8.0)))
+	ball.safe_floor_y = 0.0
+	ball.linear_velocity = ball.get_track_basis() * Vector3(0.0, 10.8, -4.0)
+	var boosts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "air_ignition" and receipt.get("applied_delta_v", 0.0) > 0.0:
+			boosts.append(receipt))
+	var was_in_envelope_at_threshold := false
+	for _frame in range(120):
+		await scene_tree.physics_frame
+		ball.step_ball(1.0 / 60.0, 0.0)
+		if ball.event_gate.air_time >= BalanceConfig.AIR_IGNITION_DELAY:
+			var local := gen.world_to_track_local(ball.global_position)
+			was_in_envelope_at_threshold = was_in_envelope_at_threshold or gen.has_safe_flight_region(local)
+		if ball.is_respawning:
+			break
+	assert_true(was_in_envelope_at_threshold, "The real Jolt arc is high enough at ignition time")
+	assert_true(ball.is_respawning, "The forward arc falls through the original gap before the merge")
+	assert_eq(boosts.size(), 0, "Air above a real void cannot ignite without a reachable landing")
 	gen.queue_free()
 	await scene_tree.process_frame
 
@@ -151,5 +206,26 @@ func test_largest_chassis_clear_both_branches_and_cross() -> void:
 			assert_eq(result.contacted_branch, "left" if case_id == "fork_left" else "right", "Jolt reports support on the intended real branch")
 			if case_id == "fork_cross":
 				assert_true(result.crossed_gap, "The offset trajectory traverses the actual void before landing")
+	fixture.queue_free()
+	await scene_tree.process_frame
+
+
+func test_generated_fork_probe_keeps_real_encounter() -> void:
+	var path := "res://tests/fixtures/generated_fork_fixture.gd"
+	assert_true(ResourceLoader.exists(path), "The fork probe can sample a populated generated record in the race loop")
+	if not ResourceLoader.exists(path):
+		return
+	var fixture: Node3D = load(path).new()
+	scene_tree.root.add_child(fixture)
+	var cards: Array[String] = []
+	fixture.setup_case("generated_fork_left", 1001, "sphere", cards, 12.0)
+	while not fixture.is_finished():
+		await scene_tree.physics_frame
+	var result: Dictionary = fixture.sample_result()
+	assert_false(result.encounter.is_empty(), "The real TrackPopulation remains in the fork")
+	assert_false(result.approach_camera.is_empty(), "The actual chase camera is sampled before the split")
+	assert_true(result.approach_camera.any(func(sample): return sample.merge_center_clear \
+		and not sample.encounter_in_frustum_and_clear.is_empty()), "Approach camera samples both encounter and merge before the void")
+	assert_true(result.completed, "The real world side-thrust loop reaches the loaded merge")
 	fixture.queue_free()
 	await scene_tree.process_frame

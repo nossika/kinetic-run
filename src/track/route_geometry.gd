@@ -75,3 +75,13 @@ static func contains_flight(local_pos: Vector3, record: Dictionary) -> bool:
 		floor_y = 0.0
 	return local_pos.x >= left and local_pos.x <= right \
 		and local_pos.y >= floor_y + MIN_FLIGHT_HEIGHT and local_pos.y <= floor_y + MAX_FLIGHT_HEIGHT
+
+
+static func deck_touchdown(center: Vector3, velocity: Vector3, acceleration: Vector3, radius: float) -> Dictionary:
+	# The fixed ribbons and merge share track-local y = 0.
+	var height := center.y - radius
+	if height < 0.0 or acceleration.y >= -0.0001:
+		return {}
+	var discriminant := velocity.y * velocity.y - 2.0 * acceleration.y * height
+	var time := (-velocity.y - sqrt(discriminant)) / acceleration.y
+	return {"time": time, "center": center + velocity * time + acceleration * (0.5 * time * time)}

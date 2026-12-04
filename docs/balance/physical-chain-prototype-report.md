@@ -111,3 +111,25 @@
 TDD 在 `a92cde7` 上先跑 `./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades`，9 项行为失败（旧记录无分支，中央有碰撞体，跨越漏点火，救援重用无效锚点）。修复后运行 `./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades --suite=test_streaming_track --suite=test_track_generator`：5 套件 1,034 条；`./scripts/test.sh`：18 套件 58,295 条，均零失败。真实 Jolt 覆盖最大半径 0.95 m 的三种形状、两路与偏置跨越，中央飞越只点火一次，实际坠落不点火并恢复到有支撑的历史进度；已有遭遇对照仍保留 Task 2 的口径。
 
 阶段判断：自动物理通行、汇合耗时和镜头构图检查已通过；人工可读性和试玩仍待验收，不把局部探针当成长局验证。本任务未实现随机岔路/遭遇、动态奖励或新卡牌。
+
+### Task 3 复审：可达落点与带遭遇的正式路段
+
+岔路空域仍允许中线飞行，但点火时还要用当下速度、世界重力及正常前向驱动估算球下降至路面的时间和位置。由实际静态碰撞射线确认预计落点有支撑，可落对侧路面，也可落汇合台；不假定未来侧推或点火本身会把球送过去。这是固定平面岔路的短时预测，不保证后续转向、阻尼或碰撞不会改变轨迹。包络内但来不及落地时不点火，也不因一次预测失败永久禁止之后已可达的飞行；真坠落、终点外及救援限制保留。
+
+- 真实 Jolt 红测：球在 `0.80 s` 时仍位于有效高度，却只有 `4 m/s` 前向初速，最终掉进同一个缺口。旧代码发一次点火，新代码零次。有效横越同一时间线：`0.250 s` 入缝、`0.800 s` 点火、`0.983 s` 对侧首次接触。有效纵向跨越：`0.017 s` 进入空隙上方、`0.800 s` 点火、`1.050 s` 首次接触汇合台。两种有效飞行均只点火一次。
+- 正式生成证据：seed `1001`、第 4 关首个 `SplitPath`（记录 `endless-v3:1001:4:10`，入口本地 `z=-219.5`），保留生成器生成的 9 个遭遇及邻接区块。球只在入口前 `2.5 m` 设置 `12 m/s` 初始条件，之后执行实际 `GameWorld3D.simulate_race_step()`、标准侧推和正式 `ChaseCamera3D`；未移除碰撞体或替换镜头。自动输入为左右目标 `x=±3.8` 的侧推控制，同一地图两侧各跑三球形。
+- 6 条正式自动跑全部达到汇合测点，零坠落；圆球左/右 `3.587/2.217 s`，橄榄球 `3.056/2.705 s`，滚筒 `3.710/2.381 s`。计时包含入口前 2.5 m，且带遭遇，不与空岔路耗时直接比较。开口前四个镜头采样时点，汇合台中心均在视锥内且碰撞视线不被遮挡；初次有 `8/9` 个遭遇采样点满足条件，最后为 `9/9`。这只验证视锥与碰撞视线，不证明真人能辨认物体或及时选边。
+- 可见模式使用同一正式场景和镜头启动成功。无人输入的圆球在 `1.583 s` 坠落，最后位置 `(-0.08,-8.09,-237.84)`；不是人工选线样本。**真人可读性、手动侧推通过和自然起跳仍未验证**，空岔路探针结果不替代正式试玩。
+
+实际命令：
+
+```sh
+./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades
+./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades --suite=test_streaming_track --suite=test_track_generator
+./scripts/test.sh
+./scripts/chain-probe.sh --case=generated_fork --seed=1001 --shape=all --entry-speed=12 --output=res://build/balance/chain-fork-generated-review.jsonl
+./scripts/chain-probe.sh --case=fork --seed=1001 --shape=all --entry-speed=12 --output=res://build/balance/chain-fork-geometry-review.jsonl
+"$HOME/Downloads/Godot.app/Contents/MacOS/Godot" --fixed-fps 60 --quit-after 600 --path . -s res://tests/benchmarks/run_chain_probe.gd -- --case=generated_fork --seed=1001 --shape=sphere --entry-speed=12 --visible=true --output=res://build/balance/chain-fork-generated-visible-review.jsonl
+```
+
+TDD 红测分别复现落空仍点火、缺少正式生成探针。最终指定回归 5 套件 1,049 条、全量 18 套件 58,310 条断言通过，零失败。原有空岔路的 9 条 12 m/s 样本仍完成。未进入 Task 4。

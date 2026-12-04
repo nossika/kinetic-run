@@ -230,6 +230,21 @@ func has_safe_flight_region(local_pos: Vector3) -> bool:
 	return false
 
 
+func expects_fork_support(ball: PlayerBall3D) -> bool:
+	var local_pos := world_to_track_local(ball.global_position)
+	if not is_fork_span(local_pos):
+		return true
+	var basis := _track_root.global_basis.orthonormalized()
+	# Include the normal forward drive, but not hypothetical steering or the ignition reward.
+	var local_acceleration := basis.inverse() * ball.get_gravity()
+	local_acceleration.z -= 3.2 * ball.synergy_bus.stats.get_stat("forward_drive_mult")
+	var touchdown := RouteGeometry.deck_touchdown(local_pos, basis.inverse() * ball.linear_velocity,
+		local_acceleration, ball.current_radius)
+	if touchdown.is_empty() or touchdown.center.z <= finish_z or touchdown.center.z >= plan.start_z:
+		return false
+	return not _ray_support(touchdown.center, ball.current_radius, true).is_empty()
+
+
 func is_hazard_span(local_pos: Vector3) -> bool:
 	if plan == null:
 		return false

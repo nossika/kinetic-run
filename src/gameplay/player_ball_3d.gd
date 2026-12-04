@@ -877,7 +877,13 @@ func _advance_event_support(delta: float) -> void:
 	_air_time = event_gate.air_time
 	var safe_flight := not _passive_flight and safe_flight_provider.is_valid() and bool(safe_flight_provider.call())
 	var ignition_rank := synergy_bus.get_upgrade_count("air_ignition") if synergy_bus != null else 0
-	if event_gate.observe_airborne(supported, safe_flight, delta) and ignition_rank > 0:
+	var reachable_landing := true
+	if not supported and safe_flight and ignition_rank > 0 and _air_time + 0.000001 >= BalanceConfig.AIR_IGNITION_DELAY \
+			and _has_valid_track_reference():
+		var generator := track_reference.get_parent() as TrackGenerator3D
+		if generator != null:
+			reachable_landing = generator.expects_fork_support(self)
+	if event_gate.observe_airborne(supported, safe_flight, delta, reachable_landing) and ignition_rank > 0:
 		effect_queue.enqueue({"kind": "forward", "source_id": "air_ignition", "impulse_ns": BalanceConfig.AIR_IGNITION_DELTA_V * float(ignition_rank) * mass, "mass": mass})
 	gravity_scale = synergy_bus.stats.get_stat("air_gravity_scale") if not supported and synergy_bus != null else 1.0
 

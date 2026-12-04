@@ -1,6 +1,6 @@
 extends SceneTree
 
-var _fixture: ChainRunFixture
+var _fixture: Node3D
 var _output: FileAccess
 var _seed := 1001
 var _shape := "all"
@@ -32,7 +32,7 @@ func _run() -> void:
 		printerr("Cannot open probe output: ", path)
 		quit(1)
 		return
-	_fixture = ChainRunFixture.new()
+	_fixture = GeneratedForkFixture.new() if _case == "generated_fork" else ChainRunFixture.new()
 	_fixture.entry_offset = _entry_offset
 	_fixture.manual_input = _visible
 	root.add_child(_fixture)
@@ -87,7 +87,7 @@ func _parse_args() -> bool:
 					return _invalid(arg)
 				_visible = parts[1] == "true"
 			_: return _invalid(arg)
-	if _case not in ["encounter", "fork"] or (_shape != "all" and _shape not in ChainRunFixture.SHAPES) \
+	if _case not in ["encounter", "fork", "generated_fork"] or (_shape != "all" and _shape not in ChainRunFixture.SHAPES) \
 			or not is_finite(_entry_speed) or _entry_speed <= 0.0 or _entry_speed > BalanceConfig.MAX_SPEED \
 			or not is_finite(_entry_offset) or absf(_entry_offset) >= 4.5:
 		return _invalid("case, shape, entry speed, or entry offset")
@@ -106,7 +106,7 @@ func _invalid(argument: String) -> bool:
 
 
 func _store_result() -> void:
-	var result := _fixture.sample_result()
+	var result: Dictionary = _fixture.sample_result()
 	_output.store_line(JSON.stringify(result))
 	_output.flush()
 	print("CHAIN %s %s %s elapsed=%.3f exit=%s targets=%d falls=%d" % [result.shape, result.case_id, result.status,
@@ -119,6 +119,8 @@ func _reset_visible() -> void:
 
 
 func _cases() -> Array:
+	if _case == "generated_fork":
+		return GeneratedForkFixture.CASES
 	return ChainRunFixture.FORK_CASES if _case == "fork" else ChainRunFixture.CASES
 
 
