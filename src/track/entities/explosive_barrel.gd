@@ -17,6 +17,7 @@ var _barrel_mesh_inst: MeshInstance3D = null
 var _saved_linear_velocity: Vector3 = Vector3.ZERO
 var _queued_shockwave_dv: float = 0.0
 var _native_impacts: Dictionary = {}
+var _native_impact_tick := -1
 
 
 func _init() -> void:
@@ -71,56 +72,72 @@ func _ready() -> void:
 
 	var label_ink := Color(0.90, 0.86, 0.80) if is_detonated else Color(0.12, 0.34, 0.20)
 	MaterialLibrary.attach_weight_labels(self, weight_label, Vector3(1.06, 1.25, 1.06), label_ink)
-	if not body_entered.is_connected(_on_body_entered):
-		body_entered.connect(_on_body_entered)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	PhysicsEventGate.observe_environment_body(state, self)
+	_native_impacts.clear()
+	_native_impact_tick = Engine.get_physics_frames()
+	if is_detonated:
+		return
+	for index in range(state.get_contact_count()):
+		var impulse := state.get_contact_impulse(index)
+		if impulse.length_squared() <= 0.000001:
+			continue
+		var other := state.get_contact_collider_object(index) as RigidBody3D
+		if not is_instance_valid(other) or other is PlayerBall3D:
+			continue
+		var id := other.get_instance_id()
+		if not _native_impacts.has(id):
+			_native_impacts[id] = {"body": weakref(other), "impulse": Vector3.ZERO}
+		_native_impacts[id].impulse += impulse
 
 
 func _physics_process(_delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if not is_detonated and contact_monitor:
-		for b in get_colliding_bodies():
-			_on_body_entered(b)
-			if is_detonated:
-				break
 		_flush_native_impacts()
 	_saved_linear_velocity = linear_velocity
 	if get_parent() is Node3D and position.y < ABYSS_LOCAL_Y:
 		queue_free()
 
 
-func _on_body_entered(body: Node) -> void:
-	if is_detonated:
-		return
-	if body is RigidBody3D and not body is PlayerBall3D and _qualifies_rigid_impact(body):
-		_native_impacts[body.get_instance_id()] = weakref(body)
-
-
 func _flush_native_impacts() -> void:
 	PhysicsEventGate.settle_environment_contacts()
-	if not is_detonated:
-		var player_hit := PhysicsEventGate.player_impact(get_instance_id())
-		if player_hit != null and PhysicsEventGate.has_player_owner(player_hit):
-			# A qualified incoming player impact takes precedence over indirect hits.
-			detonate(player_hit)
-			_native_impacts.clear()
-			return
-		var origin: PhysicsEventContext
-		var has_impact := false
-		for reference in _native_impacts.values():
-			var other := reference.get_ref() as RigidBody3D
-			if not is_instance_valid(other) or other.is_queued_for_deletion():
+	var player_hit := PhysicsEventGate.player_impact(get_instance_id())
+	if player_hit != null and PhysicsEventGate.has_player_owner(player_hit):
+		detonate(player_hit)
+		return
+	var origin := player_hit
+	var priority := _impact_priority(origin)
+	var strongest := 0.0
+	var source_id := ""
+	var has_impact := player_hit != null
+	if _native_impact_tick == Engine.get_physics_frames():
+		for impact in _native_impacts.values():
+			var other := impact.body.get_ref() as RigidBody3D
+			if not is_instance_valid(other) or other.is_queued_for_deletion() or not _qualifies_rigid_impact(other):
 				continue
 			has_impact = true
 			var candidate := PhysicsEventGate.rigid_contact_context(self, other)
-			if candidate != null and (origin == null or candidate.source_kind == "environment"):
+			var candidate_priority := _impact_priority(candidate)
+			var strength: float = impact.impulse.length_squared()
+			var id := PhysicsEventGate.stable_id(other)
+			if candidate_priority > priority or (candidate_priority == priority \
+				and (strength > strongest or (strength == strongest and id < source_id))):
 				origin = candidate
-		if has_impact or player_hit != null:
-			detonate(origin if origin != null else player_hit)
-	_native_impacts.clear()
+				priority = candidate_priority
+				strongest = strength
+				source_id = id
+	if has_impact:
+		detonate(origin)
+
+
+func _impact_priority(ctx: PhysicsEventContext) -> int:
+	# Confirmed incoming player debris outranks environmental or unowned impacts.
+	if ctx == null:
+		return 0
+	return 2 if PhysicsEventGate.has_player_owner(ctx) else 1
 
 
 func _on_sensor_body_entered(body: Node) -> void:

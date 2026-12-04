@@ -338,10 +338,13 @@ static func apply_wave_impulse(entity: RigidBody3D, ctx: PhysicsEventContext, im
 		record_environment_motion(entity)
 	entity.apply_impulse(impulse, offset)
 
-static func apply_environment_force(entity: RigidBody3D, force: Vector3) -> void:
+static func apply_environment_force(entity: RigidBody3D, force: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
 	if not entity.freeze and force.length_squared() > 0.0:
 		record_environment_motion(entity)
-		entity.apply_central_force(force)
+		if offset == Vector3.ZERO:
+			entity.apply_central_force(force)
+		else:
+			entity.apply_force(force, offset)
 
 static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: RigidBody3D) -> void:
 	advance_environment_motion(entity, state)

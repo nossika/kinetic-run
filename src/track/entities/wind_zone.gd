@@ -284,15 +284,13 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		var pin := rb as WoodenPin
 		var f_pin := wind_force_newtons * 0.95 * rel_factor
 		if f_pin >= 9.5:
-			if not pin.is_dislodged:
-				pin.set_meta("environment_displacement_tick", Engine.get_physics_frames())
 			pin.dislodge()
 		var pin_up := (
 			pin.global_transform.basis.y.normalized()
 			if pin.is_inside_tree()
 			else pin.transform.basis.y.normalized()
 		)
-		pin.apply_force(w_world * f_pin, pin_up * 0.36)
+		PhysicsEventGate.apply_environment_force(pin, w_world * f_pin, pin_up * 0.36)
 		return
 
 	if rb is CrateObstacle:
@@ -317,5 +315,8 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 			PhysicsEventGate.apply_environment_force(barrel, w_world * f_barrel)
 		return
 
-	# ShieldBrute (20kg) and any generic RigidBody3D receive pure Newtonian force indiscriminately
+	if rb is ShieldBrute:
+		PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * 1.10 * rel_factor))
+		return
+
 	rb.apply_central_force(w_world * (wind_force_newtons * 1.10 * rel_factor))

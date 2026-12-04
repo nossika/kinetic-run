@@ -17,6 +17,8 @@ func run() -> void:
 	await test_wind_knockdown_hits_barrel()
 	await test_wind_driven_barrel_clears_without_boost()
 	await test_wind_driven_barrel_clears_without_boost(true)
+	await test_wind_obstacle_relays_to_barrel(false)
+	await test_wind_obstacle_relays_to_barrel(true)
 	await test_player_debris_takes_over_marked_monster()
 	await test_same_step_environment_knockdown_hits_barrel()
 	await test_same_step_knockdown_reaches_passive_player()
@@ -36,6 +38,8 @@ func run() -> void:
 	await test_historical_environment_crate_relay(true, "", true, true)
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost(true)
+	await test_player_debris_and_side_contact_on_marked_barrel()
+	await test_player_debris_and_side_contact_on_marked_barrel(true)
 	await test_burst_clears_during_rescue()
 	await test_queued_burst_cancels_when_recycled()
 	await test_pause_retry_and_stream_recycle()
@@ -373,6 +377,64 @@ func test_player_owned_debris_keeps_barrel_boost(after_environment_push: bool = 
 	await _clean_up(world)
 
 
+func test_player_debris_and_side_contact_on_marked_barrel(with_side_impulse: bool = false) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3.FORWARD * 3.2)
+	var barrel := MultiContactBarrelProbe.new()
+	world.track_generator._spawn_entity(barrel)
+	barrel.global_position = center
+	barrel.gravity_scale = 0.0
+	var debris := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	var side := TrackEntityFactory.create_crate(Vector3.ZERO)
+	for body in [debris, side]:
+		world.track_generator._spawn_entity(body)
+		body.gravity_scale = 0.0
+	debris.global_position = center + Vector3.LEFT * 2.5
+	side.global_position = center + Vector3.BACK * (1.065 if with_side_impulse else 0.995)
+	side.add_collision_exception_with(debris)
+	debris.add_collision_exception_with(side)
+	barrel.side = side
+	barrel.debris = debris
+	var overlaps: Array[Node] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.body_entered.connect(func(body): overlaps.append(body))
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	barrel.apply_burst_push(environmental, Vector3.RIGHT * 0.015)
+	PhysicsEventGate.record_environment_motion(side)
+	var root := ball.make_event_context()
+	root.speed = 18.0
+	root.root_event_id = "fixture:barrel-with-side-contact"
+	ball.claim_entity_motion(debris, root)
+	debris.linear_velocity = Vector3.RIGHT * 18.0
+	if with_side_impulse:
+		side.linear_velocity = Vector3.FORWARD * 0.95
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_true(overlaps.has(side), "Jolt reports the side crate touching the barrel")
+	assert_gt(barrel.debris_tick, -1, "The incoming player debris transfers a real impulse")
+	var side_impulse := float(barrel.side_impulses.get(barrel.debris_tick, 0.0))
+	if with_side_impulse:
+		assert_gt(side_impulse, 0.001, "Jolt reports a second real impact in the blast step")
+	else:
+		assert_approx(side_impulse, 0.0, 0.001, "The side overlap has no solver impulse in the blast step")
+	assert_eq(blasts.size(), 1, "The three-body impact detonates once")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].physics_tick, barrel.debris_tick, "The same solver step produces the blast")
+		assert_eq(blasts[0].root_event_id, root.root_event_id, "The side crate cannot override the verified incoming debris root")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The three-body impact gives one legal player boost")
+	await _clean_up(world)
+
+
 func test_same_step_environment_knockdown_hits_barrel() -> void:
 	var world := _make_world()
 	var ball := world.player_ball
@@ -583,6 +645,43 @@ func test_wind_driven_barrel_clears_without_boost(drive_crate: bool = false) -> 
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 0, "Wind clearing does not add scripted player propulsion")
 	assert_eq(rewards.size(), 0, "Wind clearing grants no player reward")
+	await _clean_up(world)
+
+
+func test_wind_obstacle_relays_to_barrel(use_brute: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3(2.0, 0.0, -3.2))
+	var source: RigidBody3D = TrackEntityFactory.create_shield_brute(Vector3.ZERO) if use_brute else TrackEntityFactory.create_wooden_pin(Vector3.ZERO)
+	world.track_generator._spawn_entity(source)
+	source.global_position = center
+	source.gravity_scale = 0.0
+	var barrel := _spawn_review_barrel(world, center + Vector3.RIGHT * 3.2)
+	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(3.0, 3.0, 1.5), "cross_right", 440.0 if use_brute else 42.0)
+	world.track_generator._spawn_entity(wind)
+	wind.global_position = center
+	var hits: Array[Node] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	var rewards: Array[PhysicsEventContext] = []
+	barrel.body_entered.connect(func(body): hits.append(body))
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	for frame in range(50):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_false(wind.overlaps_body(barrel), "The live barrel is outside the wind area")
+	assert_true(hits.has(source), "Jolt observes the wind-driven relay hitting the barrel")
+	assert_eq(blasts.size(), 1, "The wind-driven relay clears the barrel once")
+	if not blasts.is_empty():
+		assert_lt(ball.global_position.distance_to(blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The player is within legacy boost range")
+		assert_eq(blasts[0].source_kind, "environment", "The wind-driven relay keeps environmental attribution")
+	ball.resolve_effects()
+	assert_eq(rewards.size(), 0, "Wind relays award no player events")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "Wind relays award no scripted boost")
 	await _clean_up(world)
 
 
@@ -1296,6 +1395,24 @@ class NativeBarrelProbe extends ExplosiveBarrel:
 				if not solver_order.has(label):
 					solver_order.append(label)
 				break
+
+
+class MultiContactBarrelProbe extends ExplosiveBarrel:
+	var debris: RigidBody3D
+	var side: RigidBody3D
+	var debris_tick := -1
+	var side_impulses: Dictionary = {}
+
+	func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+		super._integrate_forces(state)
+		var tick := Engine.get_physics_frames()
+		for i in range(state.get_contact_count()):
+			var other := state.get_contact_collider_object(i)
+			var impulse := state.get_contact_impulse(i)
+			if other == debris and impulse.length_squared() > 0.000001 and debris_tick < 0:
+				debris_tick = tick
+			elif other == side:
+				side_impulses[tick] = float(side_impulses.get(tick, 0.0)) + impulse.length()
 
 
 class KnockdownProbe extends ChainMonster:
