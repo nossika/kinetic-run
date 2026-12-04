@@ -586,6 +586,7 @@ func _flush_pending_contact_events() -> void:
 	_pending_contact_events.clear()
 	if is_respawning or _is_paused:
 		return
+	PhysicsEventGate.settle_environment_contacts()
 	events.sort_custom(func(a, b): return a.context.entity_id < b.context.entity_id)
 	var accepted: Array[PhysicsEventContext] = []
 	var facilities: Array[Dictionary] = []
@@ -595,6 +596,14 @@ func _flush_pending_contact_events() -> void:
 			continue
 		var ctx: PhysicsEventContext = raw.context
 		ctx.source_node = weakref(collider)
+		var ordinary_body := collider is RigidBody3D and not collider is ChainMonster and ctx.kind in ["movable", "heavy"]
+		if ordinary_body:
+			if PhysicsEventGate.is_player_incoming(ctx, raw.impulse):
+				ctx.owner = weakref(self)
+			else:
+				ctx.clear_player_ownership()
+				if not PhysicsEventGate.has_environment_motion(collider):
+					ctx.source_kind = "unattributed"
 		contact_snapshot.emit(ctx)
 		if collider.has_meta("environment_displacement_tick"):
 			event_gate._environment[ctx.entity_id] = int(collider.get_meta("environment_displacement_tick"))
@@ -621,7 +630,7 @@ func _flush_pending_contact_events() -> void:
 				collider.has_yielded_smash = true
 			accepted.append(event)
 		facilities.append(raw)
-		if ctx.kind in ["movable", "heavy"] and ctx.target_delta_v > 0.0:
+		if ctx.kind in ["movable", "heavy"] and ctx.source_kind == "direct" and ctx.target_delta_v > 0.0:
 			claim_entity_motion(collider, ctx)
 	for event in accepted:
 		_emit_normalized_event(event)

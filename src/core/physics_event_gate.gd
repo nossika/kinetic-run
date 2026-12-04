@@ -85,7 +85,11 @@ func observe_contact(ctx: PhysicsEventContext) -> Array[PhysicsEventContext]:
 		if ctx.source_kind == "environment":
 			mark_environment_displacement(id)
 			return out
-		if _rewarded.has(id) or (int(_environment.get(id, ctx.physics_tick)) < ctx.physics_tick):
+		if ctx.source_kind != "direct" and ctx.source_kind != "derived":
+			return out
+		# A fresh incoming player impact is not a retroactive claim on an old displacement.
+		var direct_hit := ctx.source_kind == "direct" and ctx.contact_snapshot_valid and has_player_owner(ctx)
+		if _rewarded.has(id) or (not direct_hit and int(_environment.get(id, ctx.physics_tick)) < ctx.physics_tick):
 			return out
 		if ctx.target_delta_v + 0.000001 < 1.5:
 			return out
@@ -165,12 +169,16 @@ static func _begin_contact_step() -> void:
 		_player_impacts.clear()
 		_contacts_settled = false
 
+static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vector3) -> bool:
+	return ctx.contact_snapshot_valid and impulse_on_player.length_squared() > 0.000001 \
+		and -ctx.pre_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
+
 static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3, ball: PlayerBall3D) -> bool:
 	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
 		return false
 	_begin_contact_step()
 	var impact := ctx.copy_context()
-	var incoming := -ctx.pre_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
+	var incoming := is_player_incoming(ctx, impulse_on_player)
 	if incoming:
 		impact.owner = weakref(ball)
 		impact.root_speed = impact.speed

@@ -21,6 +21,9 @@ func run() -> void:
 	await test_same_step_barrel_relay(true)
 	await test_direct_player_keeps_barrel_boost()
 	await test_environment_barrel_hits_passive_player()
+	await test_environment_barrel_crate_reaches_passive_player(false)
+	await test_environment_barrel_crate_reaches_passive_player(true)
+	await test_active_player_hits_environment_marked_crate()
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost(true)
 	await test_burst_clears_during_rescue()
@@ -619,6 +622,87 @@ func test_same_step_knockdown_reaches_passive_player() -> void:
 	if not blasts.is_empty():
 		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "A passive player contact cannot become the fuse's root")
 	assert_eq(rewards.size(), 0, "A passive player contact cannot award a smash")
+	await _clean_up(world)
+
+
+func test_environment_barrel_crate_reaches_passive_player(same_step: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * (3.43 if same_step else 3.65))
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 1.422)
+	var crate := RelayCrateProbe.new()
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = origin + Vector3.RIGHT * 2.40
+	crate.gravity_scale = 0.0
+	crate.first = barrel
+	crate.second = ball
+	crate.solver_order = []
+	var contacts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.source_node != null and ctx.source_node.get_ref() == crate and ctx.contact_snapshot_valid:
+			contacts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.synergy_bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("impact_drive"))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	if same_step:
+		# Sub-threshold closing speeds keep both Jolt constraints active in one step.
+		ball.mass = 10.0
+		ball.linear_velocity = Vector3.LEFT * 0.95
+		crate.linear_velocity = Vector3.RIGHT * 0.95
+	barrel.apply_burst_push(environmental, Vector3.RIGHT * 24.0)
+	for frame in range(8):
+		await scene_tree.physics_frame
+		if not contacts.is_empty():
+			break
+	assert_gt(crate.first_tick, -1, "Jolt samples the environment barrel hitting the relay crate")
+	assert_gt(crate.second_tick, -1, "Jolt samples the relay crate hitting the player")
+	assert_eq(crate.second_tick - crate.first_tick, 0 if same_step else 1, "The relay transfers momentum in the chosen solver step")
+	assert_gt(contacts.size(), 0, "The player's solver snapshot contains the real crate impact")
+	if not contacts.is_empty():
+		if not same_step:
+			assert_approx(contacts[0].pre_velocity.x, 0.0, 0.06, "The player is stationary before the delayed relay")
+		assert_lt(-contacts[0].pre_velocity.x, 1.0, "The player has no qualifying incoming motion before the relay hits")
+		assert_gt(contacts[0].post_velocity.x - contacts[0].pre_velocity.x, 0.075, "The passive player keeps the solver's mechanical momentum")
+		assert_gt(contacts[0].target_delta_v, 1.5, "The same impulse would meet the raw smash threshold")
+	assert_eq(rewards.size(), 0, "The environment relay produces no player smash or reward")
+	assert_false(crate.has_meta("player_owned_root"), "Passive contact does not claim the relay crate for the player")
+	assert_true(PhysicsEventGate.has_environment_motion(crate), "The relay keeps its environment provenance after hitting the player")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.applied_delta_v > 0.0).size(), 0, "The environment relay adds no scripted forward propulsion")
+	await _clean_up(world)
+
+
+func test_active_player_hits_environment_marked_crate() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.LEFT * 2.5)
+	var crate := TrackEntityFactory.create_crate(Vector3.ZERO)
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = origin
+	crate.gravity_scale = 0.0
+	var rewards: Array[PhysicsEventContext] = []
+	ball.normalized_event.connect(func(ctx):
+		if ctx.entity_id == PhysicsEventGate.stable_id(crate) and ctx.event_name == "smash":
+			rewards.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	PhysicsEventGate.apply_wave_impulse(crate, environmental, Vector3.RIGHT * 0.1)
+	await scene_tree.physics_frame
+	assert_true(PhysicsEventGate.has_environment_motion(crate), "The crate still has historical environment motion")
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	for frame in range(12):
+		await scene_tree.physics_frame
+	assert_eq(rewards.size(), 1, "A later independent incoming player impact still yields one direct smash")
+	var root := PhysicsEventGate.motion_context(crate)
+	assert_true(root != null and root.source_kind == "direct", "The active player impact replaces the historical motion source")
 	await _clean_up(world)
 
 
