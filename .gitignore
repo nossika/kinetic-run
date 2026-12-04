@@ -1,5 +1,6 @@
 .godot/
 build/
+.worktrees/
 .DS_Store
 
 .env
