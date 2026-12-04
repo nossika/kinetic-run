@@ -16,6 +16,7 @@ var is_dislodged: bool = false
 var _barrel_mesh_inst: MeshInstance3D = null
 var _saved_linear_velocity: Vector3 = Vector3.ZERO
 var _queued_shockwave_dv: float = 0.0
+var _environment_driven := false
 
 
 func _init() -> void:
@@ -120,14 +121,21 @@ func on_body_contact(body: Node) -> void:
 		var rel_post := (rb.linear_velocity - linear_velocity).length()
 		var rel_pre := (rb_pre_est - _saved_linear_velocity).length()
 		if maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD:
-			detonate(PhysicsEventGate.motion_context(rb))
+			var origin := PhysicsEventGate.motion_context(rb)
+			if origin == null and (_environment_driven or (rb is ExplosiveBarrel and rb._environment_driven)):
+				origin = PhysicsEventContext.new()
+				origin.clear_player_ownership()
+			detonate(origin)
 
 
 func detonate(origin_event: PhysicsEventContext = null) -> void:
 	var event := origin_event.copy_context() if origin_event != null else PhysicsEventContext.new()
-	var ball = event.owner.get_ref() if event.owner != null else null
+	var ball = event.owner.get_ref() if PhysicsEventGate.has_player_owner(event) else null
 	if is_detonated:
 		return
+	_environment_driven = event.source_kind == "environment"
+	if _environment_driven:
+		remove_meta("player_owned_root")
 	is_detonated = true
 	is_dislodged = true
 	visible = true
@@ -173,6 +181,16 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 	if ball != null:
 		ball.claim_entity_motion(self, event)
 	barrel_exploded.emit(event, self)
+
+
+func apply_burst_push(event: PhysicsEventContext, impulse: Vector3) -> void:
+	if impulse.length_squared() <= 0.000001:
+		return
+	if event.source_kind == "environment":
+		# Keep the world-owned cause if this push creates a later barrel impact.
+		_environment_driven = true
+		remove_meta("player_owned_root")
+	apply_central_impulse(impulse)
 
 
 func apply_shockwave(event: PhysicsEventContext, force: float) -> void:

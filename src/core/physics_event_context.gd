@@ -65,3 +65,11 @@ func copy_context() -> PhysicsEventContext:
 		if int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
 			result.set(property.name, get(property.name))
 	return result
+
+
+func clear_player_ownership() -> void:
+	owner = null
+	source_kind = "environment"
+	root_event_id = ""
+	parent_event_id = ""
+	root_speed = 0.0

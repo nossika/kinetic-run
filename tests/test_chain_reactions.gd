@@ -10,6 +10,11 @@ func run() -> void:
 	await test_floor_rail_player_do_not_detonate()
 	await test_original_contact_does_not_spend_fuse()
 	await test_environment_chain_has_no_player_reward()
+	await test_burst_barrel_ownership()
+	await test_burst_barrel_ownership(true)
+	await test_player_owned_debris_keeps_barrel_boost()
+	await test_burst_clears_during_rescue()
+	await test_queued_burst_cancels_when_recycled()
 	await test_pause_retry_and_stream_recycle()
 	await test_race_clock_and_next_level()
 
@@ -17,8 +22,14 @@ func run() -> void:
 func test_fuse_consumes_once() -> void:
 	var fuse := FuseState.new()
 	var ctx := PhysicsEventContext.new()
+	ctx.physics_tick = 42
 	assert_false(fuse.try_detonate(), "An unarmed fuse cannot detonate")
 	assert_true(fuse.arm(ctx, FUSE_DELAY), "First displacement arms the fuse")
+	if "context" in fuse:
+		fuse.set("context", null)
+	ctx.physics_tick = 50
+	fuse.copy_origin().physics_tick = 60
+	assert_eq(fuse.armed_tick(), 42, "Neither caller context nor returned context can mutate the armed snapshot")
 	assert_false(fuse.advance(0.25), "The first fraction of a fuse does not expire")
 	assert_false(fuse.arm(ctx, FUSE_DELAY), "Repeated displacement does not reset the clock")
 	assert_true(fuse.advance(0.40), "The original deadline remains in effect")
@@ -187,6 +198,195 @@ func test_environment_chain_has_no_player_reward() -> void:
 	if not blasts.is_empty():
 		assert_approx(blasts[0].world_pos.distance_to(elapsed_position), 0.0, 0.01, "Environment timeout uses the actual body position")
 	assert_eq(rewards.size(), 0, "Environment cannot award player events")
+	await _clean_up(world)
+
+
+func test_burst_barrel_ownership(second_is_barrel: bool = false) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	# Resolve explicitly so player support does not restore gravity on the sloped track.
+	ball.set_physics_process(false)
+	var start := Vector3(30, 12, 0)
+	_place_ball(ball, start + Vector3(3.0, 0, -3.2))
+	var monster := _spawn_burst(world, start)
+	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(3, 4, 2), "cross_right", 90.0)
+	world.track_generator._spawn_entity(wind)
+	wind.global_position = start
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if monster.is_dislodged:
+			break
+	assert_true(monster.is_dislodged, "Real wind arms the source for the barrel regression")
+	wind.monitoring = false
+	var origin := monster.global_position
+	var barrel := TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
+	world.track_generator._spawn_entity(barrel)
+	barrel.global_position = origin + Vector3.RIGHT * 2.4
+	barrel.gravity_scale = 0.0
+	var blocker: RigidBody3D
+	if second_is_barrel:
+		blocker = TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
+	else:
+		blocker = TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(blocker)
+	blocker.global_position = origin + Vector3.RIGHT * 5.3
+	blocker.gravity_scale = 0.0
+	var native_hits: Array[Node] = []
+	var barrel_blasts: Array[PhysicsEventContext] = []
+	var second_blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.body_entered.connect(func(body): native_hits.append(body))
+	barrel.barrel_exploded.connect(func(ctx, _body): barrel_blasts.append(ctx))
+	if second_is_barrel:
+		(blocker as ExplosiveBarrel).barrel_exploded.connect(func(ctx, _body): second_blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	_advance(world, FUSE_DELAY)
+	assert_false(barrel.is_detonated, "The natural burst pushes the live barrel without detonating it directly")
+	await scene_tree.physics_frame
+	assert_gt(barrel.linear_velocity.x, 3.0, "The natural burst gives the barrel real motion toward the second entity")
+	for frame in range(35):
+		await scene_tree.physics_frame
+		if barrel.is_detonated:
+			break
+	assert_true(native_hits.has(blocker), "Jolt reports the moving barrel striking the second entity")
+	assert_eq(barrel_blasts.size(), 1, "The physical strike still detonates the barrel")
+	if not barrel_blasts.is_empty():
+		assert_lt(ball.global_position.distance_to(barrel_blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The player stands within barrel boost range")
+		assert_eq(barrel_blasts[0].source_kind, "environment", "The barrel inherits the burst's environmental origin")
+	ball.resolve_effects()
+	if second_is_barrel:
+		assert_eq(second_blasts.size(), 1, "The other barrel also detonates after impact")
+		if not second_blasts.is_empty():
+			assert_eq(second_blasts[0].source_kind, "environment", "The struck barrel inherits environmental motion from the first")
+	assert_eq(rewards.size(), 0, "The environmental barrel chain grants no player rewards")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "The environmental barrel chain grants no forward impulse")
+	assert_approx(ball.linear_velocity.dot(-ball.get_track_basis().z), 0.0, 0.01, "The nearby player gains no forward speed")
+	await _clean_up(world)
+
+
+func test_player_owned_debris_keeps_barrel_boost() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	_place_ball(ball, Vector3(30, 12, -3))
+	var barrel := TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
+	world.track_generator._spawn_entity(barrel)
+	barrel.global_position = Vector3(30, 12, 0)
+	barrel.gravity_scale = 0.0
+	var debris := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(debris)
+	debris.global_position = Vector3(27.5, 12, 0)
+	debris.gravity_scale = 0.0
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var origin := ball.make_event_context()
+	origin.root_event_id = "fixture:owned-debris"
+	ball.claim_entity_motion(debris, origin)
+	debris.linear_velocity = Vector3.RIGHT * 18.0
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_eq(blasts.size(), 1, "Real player-owned debris detonates the barrel once")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].root_event_id, origin.root_event_id, "The barrel retains the player's root")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "Player-owned barrel blast still boosts exactly once")
+	await _clean_up(world)
+
+
+func test_burst_clears_during_rescue() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var monster := _spawn_burst(world, Vector3(30, -12, 0))
+	_place_ball(ball, Vector3(27, -12, 0))
+	await scene_tree.physics_frame
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	for frame in range(25):
+		await scene_tree.physics_frame
+		if monster.is_dislodged:
+			break
+	assert_true(monster.is_dislodged, "The player arms the burst before falling")
+	monster.gravity_scale = 0.0
+	var target := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(target)
+	target.global_position = Vector3(35.8, -12, 2.2)
+	target.gravity_scale = 0.0
+	_place_ball(ball, Vector3(34, -12, -2.8))
+	var blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var boosts: Array[Dictionary] = []
+	ball.effect_queue.wave_processed.connect(func(ctx): blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): boosts.append(receipt))
+	ball.notify_external_boost(12.0, ball.global_position, "", "fixture:pre-rescue")
+	world.set_physics_process(true)
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	assert_true(ball.is_respawning, "A real falling position enters the ball's rescue path")
+	world.request_pause()
+	for frame in range(45):
+		await scene_tree.physics_frame
+	assert_false(monster.is_detonated, "Pause freezes an active fuse even during rescue")
+	assert_eq(blasts.size(), 0, "Pause does not process a rescue wave")
+	world.resume_from_pause()
+	for frame in range(50):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_true(ball.is_respawning, "Rescue has not completed when the clearing wave must run")
+	assert_true(monster.is_detonated, "The fuse still expires during rescue")
+	assert_eq(blasts.size(), 1, "The natural clearing wave runs before player recovery")
+	if not blasts.is_empty():
+		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "Rescue removes player ownership from the clearing wave")
+		assert_lt(ball.global_position.distance_to(blasts[0].world_pos), blasts[0].wave_radius, "The rescuing player is nearby")
+	await scene_tree.physics_frame
+	assert_gt(target.linear_velocity.length(), 0.5, "The rescue-time clearing wave actually pushes nearby debris in Jolt")
+	assert_eq(rewards.size(), 0, "Rescue-time clearing grants no player rewards")
+	assert_false(boosts.any(func(receipt): return receipt.applied_delta_v > 0.0), "Rescue-time clearing grants no forward impulse")
+	assert_true(boosts.any(func(receipt): return receipt.source_id == "fixture:pre-rescue" and receipt.cancelled_reason == "rescue"), "Rescue still cancels queued player boosts")
+	assert_approx(ball.linear_velocity.length(), 0.0, 0.01, "The ball remains stationary during rescue")
+	await _clean_up(world)
+
+
+func test_queued_burst_cancels_when_recycled() -> void:
+	var world := _make_world()
+	var track := world.track_generator
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var monster := _spawn_burst(world, Vector3(30, 12, 0))
+	monster.set_meta("chunk_index", track.active_chunks[0].get_meta("chunk_index"))
+	var target := TrackEntityFactory.create_crate(Vector3.ZERO)
+	track._spawn_entity(target)
+	target.global_position = monster.global_position + Vector3.RIGHT * 2.0
+	target.gravity_scale = 0.0
+	var bursts: Array[PhysicsEventContext] = []
+	ball.effect_queue.wave_processed.connect(func(ctx):
+		if ctx.kind == PhysicsEventContext.CHAIN_BURST:
+			bursts.append(ctx))
+	var queue := ball.effect_queue
+	queue.begin_step(Engine.get_physics_frames())
+	for index in range(64):
+		queue.enqueue_wave({"position": Vector3.ZERO})
+	var no_targets: Array[Node3D] = []
+	queue.process_waves(no_targets, ball.event_gate)
+	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms the source")
+	track.chain_reaction_controller.advance(FUSE_DELAY)
+	assert_eq(queue.pending_count(), 1, "The budget carries the committed blast into the next step")
+	track.update_window(track.total_length + 100.0, track.total_length + 100.0)
+	assert_false(is_instance_valid(monster), "Streaming recycles the already detonated source")
+	await scene_tree.physics_frame
+	queue.begin_step(Engine.get_physics_frames())
+	queue.process_waves(no_targets, ball.event_gate)
+	assert_eq(queue.pending_count(), 0, "The next physics step drains the recycled wave")
+	assert_eq(bursts.size(), 0, "Recycled source is never emitted as a processed wave")
+	assert_true(queue.take_cancelled().any(func(receipt): return receipt.source_id == "chain_burst" and receipt.cancelled_reason == "recycled"), "Recycling the queued source emits a cancellation receipt")
+	assert_approx(target.linear_velocity.length(), 0.0, 0.01, "No phantom burst moves a still-live target")
 	await _clean_up(world)
 
 

@@ -387,6 +387,8 @@ func simulate_race_step(delta: float) -> void:
 	var lat_accel := thrust_controller.compute_lateral_accel(input_axis, lat_mult, player_ball.is_airborne(), synergy_bus.stats.get_stat("air_control"))
 	player_ball.step_ball(delta, thrust_controller.current_axis, lat_accel)
 	track_generator.chain_reaction_controller.advance(delta)
+	if player_ball.is_respawning:
+		player_ball.resolve_effects()
 
 	var spd := player_ball.linear_velocity.length()
 	var ek := 0.5 * player_ball.mass * spd * spd
@@ -555,11 +557,15 @@ func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -
 		var shake_t := clampf(1.0 - player_ball.global_position.distance_to(origin) / 42.0, 0.0, 1.0)
 		if shake_t > 0.0:
 			chase_camera.add_shake(0.38 * shake_t)
-	if player_ball != null and not player_ball.is_respawning:
+	if player_ball == null:
+		return
+	var environmental := event.source_kind == "environment"
+	if not environmental and not player_ball.is_respawning:
 		var dist := player_ball.global_position.distance_to(origin)
 		if dist <= radius:
 			var falloff := clampf(1.0 - dist / (radius * 1.25), 0.35, 1.0)
 			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, PhysicsEventGate.stable_id(source), "barrel")
+	if environmental or not player_ball.is_respawning:
 		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel", "source_node": weakref(source),
 			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": event})
 

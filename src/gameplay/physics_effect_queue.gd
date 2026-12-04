@@ -84,7 +84,7 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 				var offset: Vector3 = target.position - ctx.world_pos
 				var falloff := clampf(1.0 - offset.length() / maxf(0.001, ctx.wave_radius), 0.0, 1.0)
 				var available := maxf(0.0, BalanceConfig.MAX_DEBRIS_SPEED - entity.linear_velocity.length())
-				entity.apply_central_impulse(offset.normalized() * minf(falloff * ctx.wave_impulse, available * entity.mass))
+				entity.apply_burst_push(ctx, offset.normalized() * minf(falloff * ctx.wave_impulse, available * entity.mass))
 				continue
 			var target_ctx := ctx.copy_context()
 			target_ctx.target_position_snapshot = target.position
@@ -133,11 +133,23 @@ func clear(reason: String) -> void:
 		var requested := float(intent.impulse_ns) / maxf(0.1, float(intent.get("mass", 1.5)))
 		_cancelled.append({"source_id": String(intent.get("source_id", "unknown")), "requested_delta_v": requested,
 			"applied_delta_v": 0.0, "clipped_delta_v": 0.0, "cancelled_reason": reason})
+	var retained: Array[Dictionary] = []
 	for intent in _waves:
+		var ctx: PhysicsEventContext = intent.get("event_context")
+		if reason == "rescue" and _is_world_wave_during_rescue(intent, ctx):
+			ctx.clear_player_ownership()
+			retained.append(intent)
+			continue
 		_cancelled.append({"source_id": String(intent.get("source_id", "unknown")), "requested_delta_v": 0.0,
 			"applied_delta_v": 0.0, "clipped_delta_v": 0.0, "cancelled_reason": reason})
 	_forward.clear()
-	_waves.clear()
+	_waves = retained
+
+func _is_world_wave_during_rescue(intent: Dictionary, ctx: PhysicsEventContext) -> bool:
+	if ctx == null or intent.get("kind", "wave") != "wave":
+		return false
+	var source_id: String = intent.get("source_id", "")
+	return source_id == PhysicsEventContext.CHAIN_BURST or (source_id == "barrel" and ctx.source_kind == "environment")
 
 func take_cancelled() -> Array[Dictionary]:
 	var result := _cancelled.duplicate()

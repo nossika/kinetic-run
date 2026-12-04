@@ -859,18 +859,22 @@ func notify_external_boost(impulse_ns: float, origin: Vector3, entity_id: String
 
 func resolve_effects() -> void:
 	effect_queue.begin_step(Engine.get_physics_frames())
-	if is_respawning or _is_paused:
-		cancel_pending_effects("rescue" if is_respawning else "paused")
+	if _is_paused:
 		return
-	_settle_loss_cell()
+	if is_respawning:
+		# Cancel player effects but let natural clearing waves settle without an owner.
+		cancel_pending_effects("rescue")
+	else:
+		_settle_loss_cell()
 	var entities: Array[Node3D] = []
 	if wave_entities_provider.is_valid():
 		entities.assign(wave_entities_provider.call())
 	effect_queue.process_waves(entities, event_gate)
 	for receipt in effect_queue.take_cancelled():
 		effect_receipt.emit(receipt)
-	for receipt in effect_queue.flush_forward(self):
-		effect_receipt.emit(receipt)
+	if not is_respawning:
+		for receipt in effect_queue.flush_forward(self):
+			effect_receipt.emit(receipt)
 
 func cancel_pending_effects(reason: String) -> void:
 	_loss_contacts.clear()

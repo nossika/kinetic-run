@@ -21,7 +21,7 @@ func observe_contact(body: RigidBody3D, other: Node, contact_world: Vector3, tic
 	if not (body is ChainMonster) or body == other or not PhysicsEventGate.is_chain_contact_target(other) or not contact_world.is_finite():
 		return
 	var id := body.get_instance_id()
-	if not _armed.has(id) or tick <= body.fuse.context.physics_tick:
+	if not _armed.has(id) or tick <= body.fuse.armed_tick():
 		return
 	var other_id := PhysicsEventGate.stable_id(other)
 	var existing: Dictionary = _contacts.get(id, {})
@@ -58,12 +58,13 @@ func _detonate(body: ChainMonster, position: Vector3, tick: int) -> void:
 	if not body.fuse.try_detonate():
 		return
 	_forget_body(body.get_instance_id())
-	var ctx := body.fuse.context.copy_context()
+	var ctx := body.fuse.copy_origin()
 	ctx.entity_id = PhysicsEventGate.stable_id(body)
 	ctx.source_node = weakref(body)
-	ctx.source_kind = "derived" if PhysicsEventGate.has_player_owner(ctx) else "environment"
-	if ctx.source_kind == "environment":
-		ctx.owner = null
+	if PhysicsEventGate.has_player_owner(ctx):
+		ctx.source_kind = "derived"
+	else:
+		ctx.clear_player_ownership()
 	ctx.kind = PhysicsEventContext.CHAIN_BURST
 	ctx.event_name = PhysicsEventContext.CHAIN_BURST
 	ctx.physics_tick = tick
