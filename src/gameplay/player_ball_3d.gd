@@ -703,7 +703,7 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 		return
 	var confirmed_contact: bool = environment_revision >= 0 and PhysicsEventGate.has_player_owner(origin) and origin.owner.get_ref() == self
 	if confirmed_contact:
-		# The solved contact can replace earlier motion, but not a newer environment impulse.
+		# Native contact already settled motion; a newer environment hit cancels the queued reward.
 		if environment_revision != PhysicsEventGate.environment_motion_revision(entity):
 			return
 	elif PhysicsEventGate.has_environment_motion(entity):
@@ -718,9 +718,7 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 	ctx.kind = _contact_kind(entity)
 	ctx.target_delta_v = (velocity_change - _get_track_basis().y * velocity_change.dot(_get_track_basis().y)).length()
 	ctx.speed = minf(ctx.root_speed, ctx.target_delta_v)
-	if velocity_change.length_squared() > 0.000001:
-		if confirmed_contact:
-			entity.remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
+	if not confirmed_contact and velocity_change.length_squared() > 0.000001:
 		claim_entity_motion(entity, ctx)
 	if entity.has_meta("environment_displacement_tick"):
 		event_gate._environment[ctx.entity_id] = int(entity.get_meta("environment_displacement_tick"))
@@ -728,6 +726,16 @@ func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin
 		if "has_yielded_smash" in entity:
 			entity.has_yielded_smash = true
 		_emit_normalized_event(event)
+
+func settle_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext) -> void:
+	if is_respawning or _is_paused or velocity_change.length_squared() <= 0.000001:
+		return
+	var motion_root := origin.copy_context()
+	motion_root.source_kind = "derived"
+	motion_root.physics_tick = Engine.get_physics_frames()
+	entity.remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
+	claim_entity_motion(entity, motion_root)
+	queue_debris_contact(entity, velocity_change, motion_root, PhysicsEventGate.environment_motion_revision(entity))
 
 func queue_debris_contact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext, environment_revision: int = -1) -> void:
 	var fact := origin.copy_context()

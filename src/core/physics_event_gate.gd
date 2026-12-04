@@ -243,12 +243,14 @@ static func settle_environment_contacts() -> void:
 	if _contacts_settled or _contact_tick != Engine.get_physics_frames():
 		return
 	_contacts_settled = true
+	var environment_hits: Dictionary = {}
 	# Publish new ownerless knockdowns before processing any barrel or the fuse itself.
 	for id in _contact_knockdowns:
 		var body := _contact_bodies[id].get_ref() as RigidBody3D
 		if is_instance_valid(body) and not body.is_queued_for_deletion() and not has_player_knockdown(id) \
 			and _incoming_player_root(_contact_knockdowns[id], id) == null:
 			record_environment_motion(body)
+			environment_hits[id] = true
 	var pending: Array[int] = []
 	for id in _contact_receivers:
 		var body := _contact_bodies[id].get_ref() as RigidBody3D
@@ -258,33 +260,45 @@ static func settle_environment_contacts() -> void:
 	while not pending.is_empty():
 		var id: int = pending.pop_back()
 		for receiver in _contact_receivers.get(id, {}):
+			if environment_hits.has(receiver):
+				continue
 			var receiver_motion: Dictionary = _contact_motion.get(receiver, {})
 			if not receiver_motion.get("can_receive", false) or _incoming_player_root(receiver, id) != null:
 				continue
 			var body := _contact_bodies[receiver].get_ref() as RigidBody3D
 			if not is_instance_valid(body) or body.is_queued_for_deletion():
 				continue
-			var new_receiver := not has_environment_motion(body)
-			# A fresh incoming hit can supersede an older queued player contact.
-			if new_receiver or _incoming_speed(id, receiver) >= MIN_INCOMING_SPEED:
+			# A relay hit can be new even if the intermediate body started this step at rest.
+			if environment_hits.has(id) or not has_environment_motion(body) or _incoming_speed(id, receiver) >= MIN_INCOMING_SPEED:
 				record_environment_motion(body)
-			if new_receiver:
+				environment_hits[receiver] = true
 				pending.append(receiver)
+	var player_hits: Dictionary = {}
 	for id in _contact_receivers:
 		var source := _live_contact_body(id)
 		if source == null:
 			continue
 		for receiver in _contact_receivers[id]:
-			if not _contact_motion.get(receiver, {}).get("report_derived", false):
+			if environment_hits.has(receiver) or not _contact_motion.get(receiver, {}).get("report_derived", false):
 				continue
 			var body := _live_contact_body(receiver)
 			if body == null:
 				continue
 			var origin := rigid_contact_context(body, source)
 			if origin != null and has_player_owner(origin):
-				var ball := origin.owner.get_ref() as PlayerBall3D
 				var impulse: Vector3 = _contact_receivers[id][receiver]
-				ball.queue_debris_contact(body, impulse / maxf(0.05, body.mass), origin, environment_motion_revision(body))
+				var previous: Dictionary = player_hits.get(receiver, {})
+				var strength := impulse.length_squared()
+				if previous.is_empty() or strength > previous.strength \
+					or (strength == previous.strength and stable_id(source) < previous.source_id):
+					player_hits[receiver] = {"origin": origin, "impulse": impulse, "strength": strength, "source_id": stable_id(source)}
+	# Classify all impacts from the same solver snapshots before replacing any roots.
+	for receiver in player_hits:
+		var body := _live_contact_body(receiver)
+		var hit: Dictionary = player_hits[receiver]
+		var origin: PhysicsEventContext = hit.origin
+		var ball := origin.owner.get_ref() as PlayerBall3D
+		ball.settle_debris_contact(body, hit.impulse / maxf(0.05, body.mass), origin)
 
 static func _live_contact_body(id: int) -> RigidBody3D:
 	var body := _contact_bodies[id].get_ref() as RigidBody3D

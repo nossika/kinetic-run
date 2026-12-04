@@ -28,6 +28,9 @@ func run() -> void:
 	await test_historical_environment_crate_relay(false)
 	await test_historical_environment_crate_relay(true, "wave")
 	await test_historical_environment_crate_relay(true, "collision")
+	await test_historical_environment_crate_relay(true, "relay")
+	await test_historical_environment_crate_relay(true, "", true)
+	await test_historical_environment_crate_relay(true, "", true, true)
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost(true)
 	await test_burst_clears_during_rescue()
@@ -710,7 +713,7 @@ func test_active_player_hits_environment_marked_crate() -> void:
 	await _clean_up(world)
 
 
-func test_historical_environment_crate_relay(incoming_player_debris: bool, superseded_by: String = "") -> void:
+func test_historical_environment_crate_relay(incoming_player_debris: bool, superseded_by: String = "", fill_budget: bool = false, already_rewarded: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	ball.set_physics_process(false)
@@ -738,6 +741,22 @@ func test_historical_environment_crate_relay(incoming_player_debris: bool, super
 	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
 	await scene_tree.physics_frame
+	var relay_id := PhysicsEventGate.stable_id(relay)
+	if already_rewarded:
+		_place_ball(ball, origin + Vector3(0, 0, -2.0))
+		ball.linear_velocity = Vector3.BACK * 18.0
+		for frame in range(12):
+			await scene_tree.physics_frame
+			ball._flush_pending_contact_events()
+			if not rewards.is_empty():
+				break
+		assert_eq(rewards.size(), 1, "The same relay previously earned a real direct smash")
+		if not rewards.is_empty():
+			assert_eq(rewards[0].entity_id, relay_id, "The previous smash was on the relay")
+		_place_ball(ball, origin + Vector3(3.0, 0.0, -3.2))
+		relay.global_position = origin
+		relay.linear_velocity = Vector3.ZERO
+		relay.angular_velocity = Vector3.ZERO
 	var environmental := PhysicsEventContext.new()
 	environmental.clear_player_ownership()
 	PhysicsEventGate.apply_wave_impulse(relay, environmental, Vector3.RIGHT * (0.1 if incoming_player_debris else 32.0))
@@ -747,6 +766,9 @@ func test_historical_environment_crate_relay(incoming_player_debris: bool, super
 	player_root.speed = 18.0
 	player_root.root_event_id = "fixture:debris-to-marked-crate"
 	ball.claim_entity_motion(debris, player_root)
+	if fill_budget:
+		for i in range(64):
+			ball.effect_queue.enqueue_wave({"position": Vector3(0, 1000, 0), "radius": 0.0, "impulse_ns": 1.0})
 	if incoming_player_debris:
 		debris.linear_velocity = Vector3.RIGHT * 18.0
 	for frame in range(24):
@@ -779,7 +801,39 @@ func test_historical_environment_crate_relay(incoming_player_debris: bool, super
 					break
 			assert_true(hits.has(relay), "A new environmental ram hits the already marked relay before the old contact resolves")
 			assert_false(barrel.is_detonated, "The superseding collision precedes the final barrel")
+		elif superseded_by == "relay":
+			var revision_before := PhysicsEventGate.environment_motion_revision(relay)
+			var middle := RelayCrateProbe.new()
+			var ram := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+			for body in [middle, ram]:
+				world.track_generator._spawn_entity(body)
+				body.gravity_scale = 0.0
+				body.max_contacts_reported = 16
+				body.add_collision_exception_with(debris)
+				debris.add_collision_exception_with(body)
+				body.add_collision_exception_with(barrel)
+				barrel.add_collision_exception_with(body)
+			middle.first = ram
+			middle.second = relay
+			middle.solver_order = []
+			middle.global_position = relay.global_position + Vector3.LEFT * 0.955
+			ram.global_position = middle.global_position + Vector3.LEFT * 1.07
+			relay.linear_velocity = Vector3.LEFT * 0.9
+			PhysicsEventGate.record_environment_motion(middle)
+			PhysicsEventGate.apply_wave_impulse(ram, environmental, Vector3.RIGHT * 54.0)
+			for frame in range(4):
+				await scene_tree.physics_frame
+				if middle.second_tick >= 0:
+					break
+			assert_gt(middle.first_tick, -1, "Jolt samples the environmental source hitting the marked intermediate crate")
+			assert_eq(middle.first_tick, middle.second_tick, "Both environment relay contacts hit within one Jolt step")
+			assert_false(barrel.is_detonated, "Both relay contacts precede the final barrel")
+			PhysicsEventGate.settle_environment_contacts()
+			assert_lt(PhysicsEventGate._incoming_speed(middle.get_instance_id(), relay.get_instance_id()), PhysicsEventGate.MIN_INCOMING_SPEED, "The middle crate only transfers incoming momentum")
+			assert_gt(PhysicsEventGate.environment_motion_revision(relay), revision_before, "Same-step environment relay refreshes the already marked target")
 		ball.resolve_effects()
+		if fill_budget:
+			assert_true(ball.effect_queue.pending_count() > 0, "The real debris contact is still pending after the 64-item budget")
 	var player_relay := incoming_player_debris and superseded_by.is_empty()
 	var new_root := PhysicsEventGate.motion_context(relay)
 	if player_relay:
@@ -788,19 +842,21 @@ func test_historical_environment_crate_relay(incoming_player_debris: bool, super
 	else:
 		assert_true(new_root == null, "A stationary or superseded debris contact cannot give the relay a player root")
 		assert_true(PhysicsEventGate.has_environment_motion(relay), "The environment incident keeps its real source")
-	assert_eq(rewards.size(), 0, "Inheriting the root does not award an old environment-displaced target")
+	assert_eq(rewards.size(), int(already_rewarded), "Inheriting the root does not award an old environment-displaced target")
 	for frame in range(55):
 		await scene_tree.physics_frame
 		if not blasts.is_empty():
 			break
 	assert_gt(relay.second_tick, relay.first_tick, "Only a later native collision between the relay and barrel can set off the barrel")
 	assert_eq(blasts.size(), 1, "The relay sets off the barrel once")
+	if fill_budget:
+		assert_gt(ball.effect_queue.pending_count(), 0, "The barrel settles even though the game's effect queue was not drained")
 	if not blasts.is_empty():
 		assert_eq(blasts[0].root_event_id, player_root.root_event_id if player_relay else "", "The barrel inherits only a current incoming player root")
 		assert_eq(PhysicsEventGate.has_player_owner(blasts[0]), player_relay, "The barrel preserves the relay's current provenance")
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), int(player_relay), "Only a verified player relay grants one barrel boost")
-	assert_false(rewards.any(func(ctx): return ctx.entity_id == PhysicsEventGate.stable_id(relay)), "The later blast does not retroactively award a smash on the relay")
+	assert_eq(rewards.filter(func(ctx): return ctx.entity_id == relay_id).size(), int(already_rewarded), "The later blast does not retroactively award a smash on the relay")
 	await _clean_up(world)
 
 
