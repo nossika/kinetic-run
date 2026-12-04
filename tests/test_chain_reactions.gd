@@ -31,6 +31,10 @@ func run() -> void:
 	await test_passive_ball_relay_only_clears(true)
 	await test_passive_rail_rebound_does_not_claim_crate()
 	await test_unsampled_relay_revokes_stale_root()
+	await test_barrel_wave_speed_budget("single")
+	await test_barrel_wave_speed_budget("burst_stack")
+	await test_barrel_wave_speed_budget("blast_then_burst")
+	await test_barrel_wave_speed_budget("burst_then_blast")
 	await test_passive_ball_knocks_down_monster()
 	await test_opposed_debris_keeps_player_root()
 	await test_environment_barrel_hits_passive_player()
@@ -860,10 +864,12 @@ func test_unsampled_relay_revokes_stale_root() -> void:
 	var target_hits: Array[Node] = []
 	var blasts: Array[PhysicsEventContext] = []
 	var receipts: Array[Dictionary] = []
+	var rewards: Array[PhysicsEventContext] = []
 	target.body_entered.connect(func(body): target_hits.append(body))
 	barrel.body_entered.connect(func(body): hits.append(body))
 	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
 	await scene_tree.physics_frame
 	var old := ball.make_event_context()
 	old.root_event_id = "fixture:stale-before-unsampled-hit"
@@ -883,6 +889,67 @@ func test_unsampled_relay_revokes_stale_root() -> void:
 	assert_true(PhysicsEventGate.motion_context(target) == null, "A new unowned incoming impulse revokes the stale crate root")
 	ball.resolve_effects()
 	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "The unsampled relay cannot redeem an old root")
+	assert_eq(rewards.size(), 0, "The unsampled environmental relay grants no normalized player event")
+	await _clean_up(world)
+
+
+func test_barrel_wave_speed_budget(case_name: String) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3.FORWARD * 8.0)
+	var barrel := _spawn_review_barrel(world, center)
+	var single := case_name == "single"
+	if not single:
+		barrel.detonate()
+	barrel.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	barrel.linear_damp = 0.0
+	barrel.linear_velocity = Vector3.ZERO
+	barrel.angular_velocity = Vector3.ZERO
+	await scene_tree.physics_frame
+	var queue := PhysicsEffectQueue.new()
+	var burst := PhysicsEventContext.new()
+	burst.clear_player_ownership()
+	burst.kind = PhysicsEventContext.CHAIN_BURST
+	var blast := PhysicsEventContext.new()
+	blast.clear_player_ownership()
+	var offset := Vector3.RIGHT * 2.0
+	var burst_offset := offset
+	if case_name in ["blast_then_burst", "burst_then_blast"]:
+		burst_offset = (Vector3.RIGHT + barrel.global_basis.y * 0.42).normalized() * 2.0
+	var burst_intent := {"event_context": burst, "position": center - burst_offset, "radius": 5.0, "impulse_ns": 14.0}
+	var blast_intent := {"event_context": blast, "position": center - offset, "radius": 5.0, "impulse_ns": 20.0}
+	queue.begin_step(Engine.get_physics_frames())
+	if case_name == "blast_then_burst":
+		queue.enqueue_wave(blast_intent)
+	queue.enqueue_wave(burst_intent)
+	if case_name == "burst_then_blast":
+		queue.enqueue_wave(blast_intent)
+	elif case_name == "burst_stack":
+		queue.enqueue_wave(burst_intent)
+	if not single:
+		queue.enqueue_wave(burst_intent)
+	queue.process_waves([barrel], ball.event_gate)
+	assert_eq(queue.processed_waves, 1 if single else 3, "All wave effects are processed in one physics step")
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	var speed := barrel.linear_velocity.length()
+	if single:
+		assert_false(barrel.is_detonated, "One natural burst pushes a live barrel without detonating it")
+		assert_approx(speed, 14.0 * 0.6 / barrel.mass, 0.05, "An unclipped burst retains its physical impulse")
+		assert_eq(int(barrel.get_meta("debris_speed_clips", 0)), 0, "An unclipped wave does not count as a clip")
+	else:
+		assert_approx(speed, ExplosiveBarrel.MAX_SHOCKWAVE_SPEED, 0.05, "Jolt applies the shared capping budget (%s)" % case_name)
+		assert_eq(int(barrel.get_meta("debris_speed_clips", 0)), 2, "Both clipped requests use the same diagnostics (%s)" % case_name)
+	if case_name == "burst_stack":
+		barrel.linear_velocity = Vector3.RIGHT * 28.0
+		await scene_tree.physics_frame
+		barrel.apply_burst_push(burst, Vector3.RIGHT * 6.0)
+		await scene_tree.physics_frame
+		await scene_tree.physics_frame
+		assert_approx(barrel.linear_velocity.x, ExplosiveBarrel.MAX_SHOCKWAVE_SPEED, 0.05, "A later step can use the remaining budget above its new incoming speed")
+		assert_eq(int(barrel.get_meta("debris_speed_clips", 0)), 3, "The later clipped push increments the same counter")
 	await _clean_up(world)
 
 

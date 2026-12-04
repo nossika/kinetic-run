@@ -16,6 +16,7 @@ var is_dislodged: bool = false
 var _barrel_mesh_inst: MeshInstance3D = null
 var _saved_linear_velocity: Vector3 = Vector3.ZERO
 var _queued_shockwave_dv: float = 0.0
+var _shockwave_tick := -1
 var _native_impacts: Dictionary = {}
 var _native_impact_tick := -1
 
@@ -94,7 +95,6 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	_queued_shockwave_dv = 0.0
 	if not is_detonated and contact_monitor:
 		_flush_native_impacts()
 	_saved_linear_velocity = linear_velocity
@@ -231,9 +231,7 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 
 
 func apply_burst_push(event: PhysicsEventContext, impulse: Vector3) -> void:
-	if impulse.length_squared() <= 0.000001:
-		return
-	PhysicsEventGate.apply_wave_impulse(self, event, impulse)
+	_apply_budgeted_wave_impulse(event, impulse)
 
 
 func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
@@ -254,12 +252,23 @@ func apply_shockwave(event: PhysicsEventContext, force: float) -> void:
 	var dir := radial.normalized() if radial.length_squared() > 0.001 else Vector3(0.25, 0.0, -1.0).normalized()
 	var up_dir := global_transform.basis.y.normalized() if is_inside_tree() else Vector3.UP
 	var impulse_vec := (dir + up_dir * 0.42).normalized() * (force * 0.85 * falloff)
+	_apply_budgeted_wave_impulse(event, impulse_vec, up_dir * 0.16)
+
+
+func _apply_budgeted_wave_impulse(event: PhysicsEventContext, impulse: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
+	if freeze or not impulse.is_finite() or impulse.length_squared() <= 0.000001:
+		return
+	var tick := Engine.get_physics_frames()
+	if _shockwave_tick != tick:
+		_shockwave_tick = tick
+		_queued_shockwave_dv = 0.0
+	# Jolt has not reflected the queued impulses in linear_velocity yet.
 	var budget_dv := maxf(0.0, MAX_SHOCKWAVE_SPEED - linear_velocity.length() - _queued_shockwave_dv)
-	var clamped_vec := impulse_vec.limit_length(budget_dv * mass)
-	if impulse_vec.length() > clamped_vec.length() + 0.000001:
+	var clamped_vec := impulse.limit_length(budget_dv * mass)
+	if impulse.length() > clamped_vec.length() + 0.000001:
 		set_meta("debris_speed_clips", int(get_meta("debris_speed_clips", 0)) + 1)
-	if clamped_vec.length_squared() > 0.0001:
-		PhysicsEventGate.apply_wave_impulse(self, event, clamped_vec, up_dir * 0.16)
-		_queued_shockwave_dv += clamped_vec.length() / maxf(0.05, mass)
+	if clamped_vec.length_squared() > 0.000001:
+		PhysicsEventGate.apply_wave_impulse(self, event, clamped_vec, offset)
+		_queued_shockwave_dv += clamped_vec.length() / mass
 	if linear_velocity.length() > MAX_SHOCKWAVE_SPEED:
 		linear_velocity = linear_velocity.normalized() * MAX_SHOCKWAVE_SPEED

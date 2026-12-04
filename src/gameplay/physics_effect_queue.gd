@@ -83,8 +83,7 @@ func process_waves(active_entities: Array[Node3D], _gate: PhysicsEventGate, budg
 				# A natural burst may push a barrel, but must not invoke its boost facility.
 				var offset: Vector3 = target.position - ctx.world_pos
 				var falloff := clampf(1.0 - offset.length() / maxf(0.001, ctx.wave_radius), 0.0, 1.0)
-				var available := maxf(0.0, BalanceConfig.MAX_DEBRIS_SPEED - entity.linear_velocity.length())
-				entity.apply_burst_push(ctx, offset.normalized() * minf(falloff * ctx.wave_impulse, available * entity.mass))
+				entity.apply_burst_push(ctx, offset.normalized() * (falloff * ctx.wave_impulse))
 				continue
 			var target_ctx := ctx.copy_context()
 			target_ctx.target_position_snapshot = target.position
