@@ -14,6 +14,10 @@ func run() -> void:
 	await test_burst_barrel_ownership(true)
 	await test_burst_barrel_ownership(false, true)
 	await test_burst_barrel_ownership(false, false, true)
+	await test_wind_knockdown_hits_barrel()
+	await test_same_step_barrel_relay(false)
+	await test_same_step_barrel_relay(true)
+	await test_direct_player_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_burst_clears_during_rescue()
 	await test_queued_burst_cancels_when_recycled()
@@ -275,7 +279,7 @@ func test_burst_barrel_ownership(second_is_barrel: bool = false, stale_crate_own
 		await scene_tree.physics_frame
 		if barrel.is_detonated:
 			break
-		if stale_crate_owner:
+		if stale_crate_owner and not native_hits.has(blocker):
 			assert_approx(blocker.linear_velocity.length(), 0.0, 0.1, "The old player-owned crate is stationary before impact")
 	assert_true(native_hits.has(blocker), "Jolt reports the moving barrel striking the second entity")
 	assert_eq(barrel_blasts.size(), 1, "The physical strike still detonates the barrel")
@@ -344,6 +348,143 @@ func test_player_owned_debris_keeps_barrel_boost() -> void:
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "Player-owned barrel blast still boosts exactly once")
 	await _clean_up(world)
+
+
+func test_wind_knockdown_hits_barrel() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var start := Vector3(30, 12, 0)
+	_place_ball(ball, start + Vector3(2.5, 0, -3.2))
+	var monster := _spawn_burst(world, start)
+	var wind := TrackEntityFactory.create_wind_zone(Vector3.ZERO, Vector3(4, 4, 2), "cross_right", 190.0)
+	world.track_generator._spawn_entity(wind)
+	wind.global_position = start
+	var barrel := _spawn_review_barrel(world, start + Vector3.RIGHT * 1.8)
+	var hits: Array[Node] = []
+	var armed_on_impact: Array[bool] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	barrel.body_entered.connect(func(body):
+		hits.append(body)
+		if body == monster:
+			armed_on_impact.append(monster.is_dislodged and not monster.is_detonated))
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	for frame in range(34):
+		await scene_tree.physics_frame
+		if monster.is_dislodged:
+			monster.gravity_scale = 0.0
+		if not blasts.is_empty():
+			break
+		_advance(world, 1.0 / 60.0)
+	assert_eq(armed_on_impact, [true], "Real wind knocks down the monster before its fuse expires")
+	assert_true(hits.has(monster), "The wind-driven monster actually strikes the live barrel")
+	assert_eq(blasts.size(), 1, "The native impact explodes the barrel")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].source_kind, "environment", "Wind knockdown is environmental motion before its natural burst")
+		assert_lt(ball.global_position.distance_to(blasts[0].world_pos), ExplosiveBarrel.BLAST_RADIUS, "The barrel is close enough to boost the player")
+	ball.resolve_effects()
+	assert_eq(rewards.size(), 0, "Wind knockdown into a barrel gives no player reward")
+	assert_approx(ball.linear_velocity.dot(-ball.get_track_basis().z), 0.0, 0.01, "Wind knockdown into a barrel gives no forward speed")
+	await _clean_up(world)
+
+
+func test_same_step_barrel_relay(reverse_insertion: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3(3.0, 0, -3.2))
+	var monster := _spawn_burst(world, origin)
+	await scene_tree.physics_frame
+	var first := NativeBarrelProbe.new()
+	var second := NativeBarrelProbe.new()
+	var relay := RelayCrateProbe.new()
+	var solver_order: Array[String] = []
+	first.label = "first"
+	second.label = "second"
+	first.solver_order = solver_order
+	second.solver_order = solver_order
+	relay.solver_order = solver_order
+	var bodies: Array[RigidBody3D] = [relay, first, second]
+	if reverse_insertion:
+		bodies.reverse()
+	for body in bodies:
+		world.track_generator._spawn_entity(body)
+		body.gravity_scale = 0.0
+	first.global_position = origin + Vector3.RIGHT * 1.422
+	relay.global_position = origin + Vector3.RIGHT * 2.40
+	second.global_position = origin + Vector3.RIGHT * 3.378
+	relay.first = first
+	relay.second = second
+	var native_order: Array[String] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var second_blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	first.body_entered.connect(func(body):
+		if body == relay:
+			native_order.append("first"))
+	second.body_entered.connect(func(body):
+		if body == relay:
+			native_order.append("second"))
+	first.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	second.barrel_exploded.connect(func(ctx, _body): second_blasts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	# Snapshot only the first barrel as a wave target: the crate and second barrel must use contact.
+	world.track_generator.active_entities.erase(relay)
+	world.track_generator.active_entities.erase(second)
+	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms an ownerless natural burst")
+	_advance(world, FUSE_DELAY)
+	second.linear_velocity = Vector3.LEFT * 3.6
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	assert_gt(relay.first_tick, -1, "Jolt reports the initial barrel-to-crate impulse")
+	assert_eq(relay.first_tick, relay.second_tick, "Both relay impulses occurred in the very same Jolt step")
+	assert_eq(native_order.size(), 2, "Both barrels report native contact with the relay")
+	assert_true(solver_order.has("relay") and solver_order.has("second"), "Both the relay and downstream barrel report solver contacts")
+	var relay_before_second := solver_order.find("relay") < solver_order.find("second")
+	assert_eq(relay_before_second, not reverse_insertion, "The downstream solver callback runs both before and after the relay")
+	assert_eq(blasts.size(), 1, "The moving first barrel detonates by native contact")
+	assert_eq(second_blasts.size(), 1, "The second barrel detonates without waiting for another collision")
+	if not second_blasts.is_empty():
+		assert_eq(second_blasts[0].physics_tick, relay.second_tick, "The downstream impact is settled in its original physics step")
+		assert_true(second_blasts[0].source_kind == "environment" and second_blasts[0].owner == null, "Same-step relay retains environmental ownership")
+	ball.resolve_effects()
+	assert_eq(rewards.size(), 0, "Same-step environment relay grants no player rewards")
+	assert_approx(ball.linear_velocity.dot(-ball.get_track_basis().z), 0.0, 0.01, "Same-step environment relay grants no forward speed")
+	await _clean_up(world)
+
+
+func test_direct_player_keeps_barrel_boost() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * -3.0)
+	var barrel := _spawn_review_barrel(world, origin)
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	ball.resolve_effects()
+	assert_eq(blasts.size(), 1, "A real direct player collision still detonates the barrel once")
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The direct player collision still boosts exactly once")
+	await _clean_up(world)
+
+
+func _spawn_review_barrel(world: GameWorld3D, at: Vector3) -> ExplosiveBarrel:
+	var barrel := TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
+	world.track_generator._spawn_entity(barrel)
+	barrel.global_position = at
+	barrel.gravity_scale = 0.0
+	return barrel
 
 
 func test_burst_clears_during_rescue() -> void:
@@ -599,4 +740,37 @@ class ContactProbe extends CrateObstacle:
 					contact_tick = Engine.get_physics_frames()
 					contact_world = state.get_contact_collider_position(i)
 					monster_center = target_body.global_position
+				break
+
+
+class RelayCrateProbe extends CrateObstacle:
+	var first: RigidBody3D
+	var second: RigidBody3D
+	var first_tick := -1
+	var second_tick := -1
+	var solver_order: Array[String]
+
+	func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+		super._integrate_forces(state)
+		for i in range(state.get_contact_count()):
+			if state.get_contact_impulse(i).length_squared() <= 0.000001:
+				continue
+			var other := state.get_contact_collider_object(i)
+			if other == first and first_tick < 0:
+				first_tick = Engine.get_physics_frames()
+				solver_order.append("relay")
+			elif other == second and second_tick < 0:
+				second_tick = Engine.get_physics_frames()
+
+
+class NativeBarrelProbe extends ExplosiveBarrel:
+	var label: String
+	var solver_order: Array[String]
+
+	func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+		super._integrate_forces(state)
+		for i in range(state.get_contact_count()):
+			if state.get_contact_collider_object(i) is RelayCrateProbe and state.get_contact_impulse(i).length_squared() > 0.000001:
+				if not solver_order.has(label):
+					solver_order.append(label)
 				break

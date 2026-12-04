@@ -4,6 +4,10 @@ extends RefCounted
 const ENVIRONMENT_MOTION := &"environment_motion_slow_time"
 const MOTION_REST_S := 0.30
 
+static var _contact_tick := -1
+static var _contact_bodies: Dictionary = {}
+static var _contact_receivers: Dictionary = {}
+
 var time_s := 0.0
 var air_time := 0.0
 var stable_ground_time := 0.0
@@ -145,10 +149,41 @@ static func advance_environment_motion(entity: RigidBody3D, state: PhysicsDirect
 	else:
 		entity.remove_meta(ENVIRONMENT_MOTION)
 
-static func inherit_environment_motion(entity: RigidBody3D, other: RigidBody3D, state: PhysicsDirectBodyState3D) -> void:
-	# Only a moving recipient inherits; resting contacts cannot keep the tag alive.
-	if not has_environment_motion(entity) and has_environment_motion(other) and not entity.freeze and _has_motion(state):
-		record_environment_motion(entity)
+static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D, state: PhysicsDirectBodyState3D) -> void:
+	# Record solver impulses before trying to attribute a connected contact chain.
+	if entity.freeze or not _has_motion(state):
+		return
+	var tick := Engine.get_physics_frames()
+	if _contact_tick != tick:
+		_contact_tick = tick
+		_contact_bodies.clear()
+		_contact_receivers.clear()
+	var source_id := other.get_instance_id()
+	var target_id := entity.get_instance_id()
+	_contact_bodies[source_id] = weakref(other)
+	_contact_bodies[target_id] = weakref(entity)
+	if not _contact_receivers.has(source_id):
+		_contact_receivers[source_id] = {}
+	_contact_receivers[source_id][target_id] = true
+
+static func settle_environment_contacts() -> void:
+	if _contact_receivers.is_empty() or _contact_tick != Engine.get_physics_frames():
+		return
+	var pending: Array[int] = []
+	for id in _contact_receivers:
+		var body := _contact_bodies[id].get_ref() as RigidBody3D
+		if is_instance_valid(body) and not body.is_queued_for_deletion() and has_environment_motion(body):
+			pending.append(id)
+	# Complete the step's contact graph before any native barrel selects an owner.
+	while not pending.is_empty():
+		var id: int = pending.pop_back()
+		for receiver in _contact_receivers.get(id, {}):
+			var body := _contact_bodies[receiver].get_ref() as RigidBody3D
+			if is_instance_valid(body) and not body.is_queued_for_deletion() and not has_environment_motion(body):
+				record_environment_motion(body)
+				pending.append(receiver)
+	_contact_bodies.clear()
+	_contact_receivers.clear()
 
 static func _has_motion(state: PhysicsDirectBodyState3D) -> bool:
 	return state.linear_velocity.length_squared() >= 1.0 or state.angular_velocity.length_squared() >= 1.0
@@ -176,10 +211,11 @@ static func observe_environment_body(state: PhysicsDirectBodyState3D, entity: Ri
 		var impulse := state.get_contact_impulse(i)
 		if impulse.length_squared() <= 0.000001:
 			continue
+		collect_environment_contact(entity, other, state)
 		var origin := rigid_contact_context(entity, other)
 		if origin != null and origin.source_kind == "environment":
-			inherit_environment_motion(entity, other, state)
-		elif origin != null:
+			continue
+		if origin != null:
 			var ball = origin.owner.get_ref()
 			ball.queue_debris_contact(entity, impulse / maxf(0.05, entity.mass), origin)
 		elif not entity.has_meta("environment_displacement_tick") and not ("is_dislodged" in entity and entity.is_dislodged):

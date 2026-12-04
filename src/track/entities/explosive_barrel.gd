@@ -16,6 +16,7 @@ var is_dislodged: bool = false
 var _barrel_mesh_inst: MeshInstance3D = null
 var _saved_linear_velocity: Vector3 = Vector3.ZERO
 var _queued_shockwave_dv: float = 0.0
+var _native_impacts: Dictionary = {}
 
 
 func _init() -> void:
@@ -82,16 +83,40 @@ func _physics_process(_delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if not is_detonated and contact_monitor:
 		for b in get_colliding_bodies():
-			on_body_contact(b)
+			_on_body_entered(b)
 			if is_detonated:
 				break
+		_flush_native_impacts()
 	_saved_linear_velocity = linear_velocity
 	if get_parent() is Node3D and position.y < ABYSS_LOCAL_Y:
 		queue_free()
 
 
 func _on_body_entered(body: Node) -> void:
-	on_body_contact(body)
+	if is_detonated:
+		return
+	if body is PlayerBall3D:
+		on_ball_contact(body)
+	elif body is RigidBody3D and _qualifies_rigid_impact(body):
+		_native_impacts[body.get_instance_id()] = weakref(body)
+
+
+func _flush_native_impacts() -> void:
+	PhysicsEventGate.settle_environment_contacts()
+	if not is_detonated:
+		var origin: PhysicsEventContext
+		var has_impact := false
+		for reference in _native_impacts.values():
+			var other := reference.get_ref() as RigidBody3D
+			if not is_instance_valid(other) or other.is_queued_for_deletion():
+				continue
+			has_impact = true
+			var candidate := PhysicsEventGate.rigid_contact_context(self, other)
+			if candidate != null and (origin == null or candidate.source_kind == "environment"):
+				origin = candidate
+		if has_impact:
+			detonate(origin)
+	_native_impacts.clear()
 
 
 func _on_sensor_body_entered(body: Node) -> void:
@@ -113,14 +138,16 @@ func on_body_contact(body: Node) -> void:
 		return
 	if body is PlayerBall3D:
 		on_ball_contact(body as PlayerBall3D)
-	elif body is RigidBody3D:
-		var rb := body as RigidBody3D
-		var dv_self := linear_velocity - _saved_linear_velocity
-		var rb_pre_est := rb.linear_velocity + dv_self * (mass / maxf(0.05, rb.mass))
-		var rel_post := (rb.linear_velocity - linear_velocity).length()
-		var rel_pre := (rb_pre_est - _saved_linear_velocity).length()
-		if maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD:
-			detonate(PhysicsEventGate.rigid_contact_context(self, rb))
+	elif body is RigidBody3D and _qualifies_rigid_impact(body):
+		detonate(PhysicsEventGate.rigid_contact_context(self, body))
+
+
+func _qualifies_rigid_impact(body: RigidBody3D) -> bool:
+	var dv_self := linear_velocity - _saved_linear_velocity
+	var other_pre := body.linear_velocity + dv_self * (mass / maxf(0.05, body.mass))
+	var rel_post := (body.linear_velocity - linear_velocity).length()
+	var rel_pre := (other_pre - _saved_linear_velocity).length()
+	return maxf(rel_post, rel_pre) > RB_IMPACT_SPEED_THRESHOLD
 
 
 func detonate(origin_event: PhysicsEventContext = null) -> void:

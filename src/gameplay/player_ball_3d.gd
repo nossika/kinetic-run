@@ -863,6 +863,7 @@ func resolve_effects() -> void:
 	effect_queue.begin_step(Engine.get_physics_frames())
 	if _is_paused:
 		return
+	PhysicsEventGate.settle_environment_contacts()
 	if is_respawning:
 		# Cancel player effects but let natural clearing waves settle without an owner.
 		cancel_pending_effects("rescue")

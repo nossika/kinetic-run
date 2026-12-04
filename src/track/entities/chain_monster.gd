@@ -22,6 +22,7 @@ var _visual: Node3D
 var _configured := false
 var _contacts_with_impulse: Dictionary = {}
 var _environment_hit: PhysicsEventContext
+var _environment_hit_source: WeakRef
 var _environment_impulse := Vector3.ZERO
 var _field_velocity := Vector3.ZERO
 var _player_contact_tick := -1
@@ -95,7 +96,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			continue
 		var id := other.get_instance_id()
 		if impulse.length_squared() > 0.000001:
-			PhysicsEventGate.inherit_environment_motion(self, other, state)
+			PhysicsEventGate.collect_environment_contact(self, other, state)
 		if _contacts_with_impulse.has(id):
 			current_contacts[id] = true
 		elif impulse.length_squared() > 0.000001:
@@ -104,9 +105,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				# Jolt returns the world-space point on this body.
 				reaction_controller.observe_contact(self, other, state.get_contact_local_position(index), tick)
 		if is_patrolling and impulse.length_squared() >= BouncerSlime.DISLODGE_IMPULSE ** 2 and impulse.length_squared() > _environment_impulse.length_squared():
-			var origin := PhysicsEventGate.rigid_contact_context(self, other)
-			_environment_hit = origin.copy_context() if origin != null else PhysicsEventContext.new()
-			_environment_hit.source_kind = "derived" if PhysicsEventGate.has_player_owner(_environment_hit) else "environment"
+			_environment_hit = PhysicsEventContext.new()
+			_environment_hit_source = weakref(other)
 			_environment_hit.physics_tick = tick
 			_environment_hit.world_pos = state.get_contact_local_position(index)
 			_environment_hit.target_position_snapshot = state.transform.origin
@@ -124,6 +124,17 @@ func _physics_process(delta: float) -> void:
 			pass
 		elif _environment_hit != null:
 			var hit := _environment_hit
+			PhysicsEventGate.settle_environment_contacts()
+			var source := _environment_hit_source.get_ref() as RigidBody3D
+			var origin := PhysicsEventGate.rigid_contact_context(self, source) if is_instance_valid(source) else null
+			if origin != null and PhysicsEventGate.has_player_owner(origin):
+				hit = origin.copy_context()
+				hit.source_kind = "derived"
+				hit.physics_tick = _environment_hit.physics_tick
+				hit.world_pos = _environment_hit.world_pos
+				hit.target_position_snapshot = _environment_hit.target_position_snapshot
+			else:
+				hit.clear_player_ownership()
 			var dv := _environment_impulse / mass
 			if _knock_down(hit):
 				_notify_derived_displacement(hit, dv)
@@ -132,6 +143,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			_step_patrol(delta)
 	_environment_hit = null
+	_environment_hit_source = null
 	_environment_impulse = Vector3.ZERO
 	if position.y < BouncerSlime.ABYSS_LOCAL_Y:
 		queue_free()
@@ -181,6 +193,7 @@ func _knock_down(ctx: PhysicsEventContext) -> bool:
 		_visual.scale = Vector3.ONE
 	if not PhysicsEventGate.has_player_owner(ctx):
 		PhysicsEventGate.record_environment_displacement(self, ctx.physics_tick)
+		PhysicsEventGate.record_environment_motion(self)
 	if reaction_controller != null:
 		reaction_controller.observe_displacement(self, ctx)
 	return true
