@@ -29,6 +29,9 @@ func run() -> void:
 	await test_unsampled_environment_relay_only_clears()
 	await test_passive_ball_relay_only_clears()
 	await test_passive_ball_relay_only_clears(true)
+	await test_passive_rail_rebound_does_not_claim_crate()
+	await test_unsampled_relay_revokes_stale_root()
+	await test_passive_ball_knocks_down_monster()
 	await test_opposed_debris_keeps_player_root()
 	await test_environment_barrel_hits_passive_player()
 	await test_environment_barrel_crate_reaches_passive_player(false)
@@ -774,6 +777,169 @@ func test_opposed_debris_keeps_player_root() -> void:
 		assert_eq(blasts[0].root_event_id, root.root_event_id, "A counter-impulse cannot erase the incoming player's contact root")
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The explicit incoming root still earns one boost")
+	await _clean_up(world)
+
+
+func test_passive_rail_rebound_does_not_claim_crate() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * 1.6)
+	ball.physics_material_override.bounce = 0.6
+	var source := _spawn_review_barrel(world, origin)
+	var target := TrackEntityFactory.create_crate(Vector3.ZERO)
+	world.track_generator._spawn_entity(target)
+	target.global_position = origin + Vector3.LEFT * 2.0
+	target.gravity_scale = 0.0
+	source.add_collision_exception_with(target)
+	target.add_collision_exception_with(source)
+	var rail := _static_box(world, origin + Vector3.RIGHT * 4.2, Vector3(0.5, 6, 8))
+	rail.physics_material_override = PhysicsMaterial.new()
+	rail.physics_material_override.bounce = 0.6
+	rail.add_to_group("track_rail")
+	var contacts: Array[PhysicsEventContext] = []
+	var rebounds: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node != null:
+			if ctx.source_node.get_ref() == target:
+				contacts.append(ctx)
+			elif ctx.source_node.get_ref() == rail:
+				rebounds.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	source.apply_burst_push(environmental, Vector3.RIGHT * 34.0)
+	for frame in range(70):
+		await scene_tree.physics_frame
+		if source.is_detonated:
+			source.add_collision_exception_with(ball)
+		ball._flush_pending_contact_events()
+		if not contacts.is_empty():
+			break
+	assert_gt(rebounds.size(), 0, "Jolt samples the passive ball's rail impact")
+	if not rebounds.is_empty():
+		assert_gt(rebounds[0].pre_velocity.x, 3.0, "The environment drives the incoming ball into the rail")
+		assert_lt(rebounds[0].post_velocity.x, -3.0, "The elastic rail reverses the ball's velocity")
+	assert_gt(contacts.size(), 0, "The reflected ball strikes the crate in Jolt")
+	if not contacts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(contacts[0]), "A reflected passive approach is not a player root")
+	assert_true(target.is_dislodged, "The reflected ball still physically clears the crate")
+	assert_false(target.has_meta("player_owned_root"), "Reflection cannot claim the target")
+	assert_eq(rewards.size(), 0, "The passive rail and following collision award no player events")
+	await _clean_up(world)
+
+
+func test_unsampled_relay_revokes_stale_root() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3(4, 0, -3.2))
+	var driver := _spawn_review_barrel(world, origin)
+	var target := TrackEntityFactory.create_crate(Vector3.ZERO)
+	world.track_generator._spawn_entity(target)
+	target.global_position = origin + Vector3.RIGHT * 3.3
+	target.gravity_scale = 0.0
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 5.4)
+	var relay := RigidBody3D.new()
+	relay.mass = 2.0
+	relay.gravity_scale = 0.0
+	var shape := CollisionShape3D.new()
+	shape.shape = SphereShape3D.new()
+	relay.add_child(shape)
+	world.track_generator._spawn_entity(relay)
+	relay.global_position = origin + Vector3.RIGHT * 1.65
+	relay.add_collision_exception_with(barrel)
+	barrel.add_collision_exception_with(relay)
+	driver.add_collision_exception_with(barrel)
+	barrel.add_collision_exception_with(driver)
+	var hits: Array[Node] = []
+	var target_hits: Array[Node] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	target.body_entered.connect(func(body): target_hits.append(body))
+	barrel.body_entered.connect(func(body): hits.append(body))
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var old := ball.make_event_context()
+	old.root_event_id = "fixture:stale-before-unsampled-hit"
+	ball.claim_entity_motion(target, old)
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	driver.apply_burst_push(environmental, Vector3.RIGHT * 32.0)
+	for frame in range(35):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_true(target_hits.has(relay), "The unsampled relay physically hits the old rooted crate")
+	assert_true(hits.has(target), "The crate itself strikes the final barrel")
+	assert_eq(blasts.size(), 1, "The downstream barrel still clears")
+	if not blasts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "The old root must not reach the downstream barrel")
+	assert_true(PhysicsEventGate.motion_context(target) == null, "A new unowned incoming impulse revokes the stale crate root")
+	ball.resolve_effects()
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "The unsampled relay cannot redeem an old root")
+	await _clean_up(world)
+
+
+func test_passive_ball_knocks_down_monster() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * 1.6)
+	var source := _spawn_review_barrel(world, origin)
+	var monster := _spawn_burst(world, origin + Vector3.RIGHT * 4.0)
+	source.add_collision_exception_with(monster)
+	monster.add_collision_exception_with(source)
+	var contacts: Array[PhysicsEventContext] = []
+	var blasts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node != null and ctx.source_node.get_ref() == monster:
+			contacts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	world.track_generator.chain_reaction_controller.detonated.connect(func(ctx, _body): blasts.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	source.apply_burst_push(environmental, Vector3.RIGHT * 38.0)
+	for frame in range(34):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not contacts.is_empty():
+			break
+	await scene_tree.physics_frame
+	assert_gt(contacts.size(), 0, "Jolt samples the passive ball knocking into the patrol")
+	if not contacts.is_empty():
+		assert_gt(contacts[0].target_delta_v * monster.mass, BouncerSlime.DISLODGE_IMPULSE, "The physical knockdown exceeds the normal impulse threshold")
+		assert_false(PhysicsEventGate.has_player_owner(contacts[0]), "Passive impact is not a player root")
+	var armed := monster.fuse.copy_origin()
+	assert_true(armed != null and not PhysicsEventGate.has_player_owner(armed), "The real passive hit arms an unowned fuse")
+	assert_true(monster.is_dislodged and monster.linear_velocity.x > 0.5, "The monster keeps the solved knockdown movement")
+	monster.gravity_scale = 0.0
+	monster.linear_velocity = Vector3.ZERO
+	await scene_tree.physics_frame
+	_place_ball(ball, monster.global_position + Vector3.FORWARD * 2.0)
+	ball.linear_velocity = Vector3.BACK * 12.0
+	contacts.clear()
+	for frame in range(14):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not contacts.is_empty():
+			break
+	assert_gt(contacts.size(), 0, "Jolt samples a new player contact after the passive knockdown")
+	world.track_generator.chain_reaction_controller.advance(0.2)
+	assert_eq(blasts.size(), 0, "Player contact cannot cause early contact detonation")
+	world.track_generator.chain_reaction_controller.advance(FUSE_DELAY)
+	assert_eq(blasts.size(), 1, "The passive knockdown produces a natural burst")
+	if not blasts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "The natural burst remains unowned")
+	assert_eq(rewards.size(), 0, "The passive knockdown grants no player rewards")
 	await _clean_up(world)
 
 

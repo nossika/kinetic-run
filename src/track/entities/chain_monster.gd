@@ -141,7 +141,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 func _physics_process(delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if is_patrolling:
-		if PhysicsEventGate.has_player_knockdown(get_instance_id()):
+		var ball_hit := PhysicsEventGate.player_knockdown_impact(get_instance_id())
+		if PhysicsEventGate.has_player_owner(ball_hit):
 			# Preserve the solver velocity until the player's direct facts are flushed.
 			pass
 		elif _environment_hit != null:
@@ -157,6 +158,9 @@ func _physics_process(delta: float) -> void:
 			else:
 				hit.clear_player_ownership()
 			_knock_down(hit)
+		elif ball_hit != null:
+			# Passive player impacts can arm the fuse without becoming contact triggers.
+			_knock_down(ball_hit)
 		elif _has_field_knockdown():
 			_knock_down(_make_environment_context())
 		else:

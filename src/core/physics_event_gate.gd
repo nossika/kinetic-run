@@ -74,7 +74,7 @@ func observe_contact(ctx: PhysicsEventContext) -> Array[PhysicsEventContext]:
 	if time_s < suppressed_until or ctx.rescue_suppressed:
 		return out
 	if ctx.kind == "static_rebound":
-		if absf(ctx.impact_normal.dot(ctx.track_up)) > 0.35 or ctx.normal_speed < 2.5:
+		if ctx.source_kind == "environment" or absf(ctx.impact_normal.dot(ctx.track_up)) > 0.35 or ctx.normal_speed < 2.5:
 			return out
 		if ctx.post_velocity.dot(ctx.impact_normal) <= 0.0:
 			return out
@@ -185,7 +185,9 @@ static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext,
 	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
 		return
 	_begin_contact_step()
-	_player_impacts[target.get_instance_id()] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length()}
+	var id := target.get_instance_id()
+	_contact_bodies[id] = weakref(target)
+	_player_impacts[id] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length()}
 
 static func player_impact(target_id: int) -> PhysicsEventContext:
 	if _contact_tick != Engine.get_physics_frames():
@@ -193,9 +195,13 @@ static func player_impact(target_id: int) -> PhysicsEventContext:
 	return _player_impacts.get(target_id, {}).get("context")
 
 static func has_player_knockdown(target_id: int) -> bool:
+	return has_player_owner(player_knockdown_impact(target_id))
+
+static func player_knockdown_impact(target_id: int) -> PhysicsEventContext:
 	var impact := player_impact(target_id)
-	return impact != null and has_player_owner(impact) \
-		and float(_player_impacts[target_id].impulse) >= BouncerSlime.DISLODGE_IMPULSE
+	if impact != null and float(_player_impacts[target_id].impulse) >= BouncerSlime.DISLODGE_IMPULSE:
+		return impact
+	return null
 
 static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D, impulse: Vector3) -> void:
 	_begin_contact_step()
@@ -251,10 +257,32 @@ static func settle_environment_contacts() -> void:
 			and _incoming_player_root(_contact_knockdowns[id], id) == null:
 			record_environment_motion(body)
 			environment_hits[id] = true
+	for id in _player_impacts:
+		var body := _live_contact_body(id)
+		var hit := player_knockdown_impact(id)
+		if body is ChainMonster and body.is_patrolling and hit != null and not has_player_owner(hit) \
+			and not environment_hits.has(id) and _incoming_player_root(_contact_knockdowns.get(id, 0), id) == null:
+			record_environment_motion(body)
+			environment_hits[id] = true
 	var pending: Array[int] = []
 	for id in _contact_receivers:
-		var body := _contact_bodies[id].get_ref() as RigidBody3D
-		if is_instance_valid(body) and not body.is_queued_for_deletion() and has_environment_motion(body):
+		var source := _live_contact_body(id)
+		if source == null:
+			continue
+		if not _contact_motion.has(id):
+			# Unsampled bodies cannot donate a root, but their incoming impulse can replace one.
+			for receiver in _contact_receivers[id]:
+				if environment_hits.has(receiver) or not has_player_owner(_contact_motion.get(receiver, {}).get("root")) \
+					or _incoming_player_root(receiver, id) != null:
+					continue
+				var impulse: Vector3 = _contact_receivers[id][receiver]
+				var pre_velocity := source.linear_velocity + impulse / maxf(0.05, source.mass)
+				var target := _live_contact_body(receiver)
+				if target != null and pre_velocity.dot(impulse.normalized()) >= MIN_INCOMING_SPEED:
+					record_environment_motion(target)
+					environment_hits[receiver] = true
+					pending.append(receiver)
+		if has_environment_motion(source):
 			pending.append(id)
 	# Complete the step's contact graph before any native barrel selects an owner.
 	while not pending.is_empty():
@@ -304,7 +332,8 @@ static func settle_environment_contacts() -> void:
 		ball.settle_debris_contact(body, hit.impulse / maxf(0.05, body.mass), origin)
 
 static func _live_contact_body(id: int) -> RigidBody3D:
-	var body := _contact_bodies[id].get_ref() as RigidBody3D
+	var reference: WeakRef = _contact_bodies.get(id)
+	var body := reference.get_ref() as RigidBody3D if reference != null else null
 	return body if is_instance_valid(body) and not body.is_queued_for_deletion() else null
 
 static func _has_motion(state: PhysicsDirectBodyState3D) -> bool:

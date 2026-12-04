@@ -595,6 +595,15 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 					ctx.source_kind = "unattributed"
 			if collider is ChainMonster or collider is ExplosiveBarrel:
 				PhysicsEventGate.collect_player_impact(collider, ctx, impulse)
+		elif ctx.contact_snapshot_valid:
+			# A fixed surface redirects incoming momentum; it does not supply a new player root.
+			var passive_approach := maxf(0.0, -passive_pre.dot(normal))
+			var player_approach := maxf(0.0, -player_velocity.dot(normal))
+			if passive_approach > 0.000001:
+				var passive_share := passive_approach / (passive_approach + player_approach)
+				passive_dv += impulse * (passive_share / maxf(0.1, mass))
+				if ctx.kind == "static_rebound" and player_approach < PhysicsEventGate.MIN_INCOMING_SPEED:
+					ctx.clear_player_ownership()
 		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
 	_passive_velocity = _limit_passive_velocity(passive_pre + passive_dv, v_post)
 
@@ -661,7 +670,7 @@ func _flush_pending_contact_events() -> void:
 		var collider: Node = raw.collider
 		var ctx: PhysicsEventContext = raw.context
 		# Scripted facilities run after the raw contact snapshots and card events.
-		if collider.is_in_group("pinball_bumper"):
+		if ctx.source_kind != "environment" and collider.is_in_group("pinball_bumper"):
 			collider.trigger_bumper_bounce(self, ctx.impact_normal)
 
 
