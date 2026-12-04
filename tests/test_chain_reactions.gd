@@ -16,9 +16,11 @@ func run() -> void:
 	await test_burst_barrel_ownership(false, false, true)
 	await test_wind_knockdown_hits_barrel()
 	await test_same_step_environment_knockdown_hits_barrel()
+	await test_same_step_knockdown_reaches_passive_player()
 	await test_same_step_barrel_relay(false)
 	await test_same_step_barrel_relay(true)
 	await test_direct_player_keeps_barrel_boost()
+	await test_environment_barrel_hits_passive_player()
 	await test_player_owned_debris_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost(true)
 	await test_burst_clears_during_rescue()
@@ -529,6 +531,97 @@ func test_direct_player_keeps_barrel_boost() -> void:
 	await _clean_up(world)
 
 
+func test_environment_barrel_hits_passive_player() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * 3.2)
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 1.4)
+	var blasts: Array[PhysicsEventContext] = []
+	var contacts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	var rewards: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.kind == "barrel" and ctx.contact_snapshot_valid:
+			contacts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	barrel.apply_burst_push(environmental, Vector3.RIGHT * 16.0)
+	for frame in range(20):
+		await scene_tree.physics_frame
+		if not contacts.is_empty() and not blasts.is_empty():
+			break
+	assert_gt(contacts.size(), 0, "Jolt samples the oncoming barrel hitting the player")
+	if not contacts.is_empty():
+		assert_approx(contacts[0].pre_velocity.x, 0.0, 0.06, "The player had no incoming motion toward the barrel")
+		assert_gt(contacts[0].post_velocity.x, 1.0, "Jolt transfers momentum to the passive player")
+	assert_eq(blasts.size(), 1, "The passive collision still detonates and clears the live barrel")
+	if not blasts.is_empty():
+		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "Passive player contact keeps environmental ownership")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 0, "No scripted barrel propulsion is earned by a passive impact")
+	assert_eq(rewards.size(), 0, "A passive collision emits no player reward")
+	await _clean_up(world)
+
+
+func test_same_step_knockdown_reaches_passive_player() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3.RIGHT * 1.175)
+	var ram := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(ram)
+	ram.global_position = center + Vector3.LEFT * 3.0
+	ram.gravity_scale = 0.0
+	ram.mass = 8.0
+	var monster := KnockdownProbe.new()
+	world.track_generator._spawn_entity(monster)
+	monster.global_position = center
+	monster.configure({"patrol_origin": monster.position})
+	monster.ram = ram
+	monster.barrel = ball
+	var contacts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var blasts: Array[PhysicsEventContext] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.source_node != null and ctx.source_node.get_ref() == monster and ctx.contact_snapshot_valid:
+			contacts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	world.track_generator.chain_reaction_controller.detonated.connect(func(ctx, _body): blasts.append(ctx))
+	await scene_tree.physics_frame
+	_place_ball(ball, center + Vector3.RIGHT * 1.0)
+	ram.global_position = center + Vector3.LEFT * 1.22
+	ram.mass = 20.0
+	ram.linear_velocity = Vector3.RIGHT * 20.0
+	ball.physics_material_override.bounce = 0.0
+	monster.physics_material_override.bounce = 0.0
+	ram.physics_material_override.bounce = 0.0
+	ball.mass = 30.0
+	ball.linear_velocity = Vector3.LEFT * 0.95
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	assert_gt(monster.ram_tick, -1, "The unowned ram actually hits the patrol")
+	assert_eq(monster.barrel_tick, monster.ram_tick, "The real ram and player impulses occur in the same step")
+	assert_gt(monster.other_impulse, BouncerSlime.DISLODGE_IMPULSE, "The passive contact has enough solver impulse to meet the raw knockdown threshold")
+	assert_gt(contacts.size(), 0, "Jolt samples the monster striking the player")
+	if not contacts.is_empty():
+		assert_lt(-contacts[0].pre_velocity.x, 1.0, "The player has no qualifying incoming motion toward the monster")
+		assert_gt(contacts[0].post_velocity.x, 1.0, "The solver pushes the player passively")
+	assert_true(monster.is_dislodged, "The environment hits hard enough to arm the monster")
+	var fuse_origin := monster.fuse.copy_origin()
+	assert_true(fuse_origin != null and fuse_origin.owner == null, "A passive player contact cannot own the armed fuse")
+	_advance(world, FUSE_DELAY)
+	assert_eq(blasts.size(), 1, "The environment knockdown still produces a burst")
+	if not blasts.is_empty():
+		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "A passive player contact cannot become the fuse's root")
+	assert_eq(rewards.size(), 0, "A passive player contact cannot award a smash")
+	await _clean_up(world)
+
+
 func _spawn_review_barrel(world: GameWorld3D, at: Vector3) -> ExplosiveBarrel:
 	var barrel := TrackEntityFactory.create_explosive_barrel(Vector3.ZERO)
 	world.track_generator._spawn_entity(barrel)
@@ -831,6 +924,7 @@ class KnockdownProbe extends ChainMonster:
 	var barrel: RigidBody3D
 	var ram_tick := -1
 	var barrel_tick := -1
+	var other_impulse := 0.0
 
 	func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		super._integrate_forces(state)
@@ -842,3 +936,4 @@ class KnockdownProbe extends ChainMonster:
 				ram_tick = Engine.get_physics_frames()
 			elif other == barrel and barrel_tick < 0:
 				barrel_tick = Engine.get_physics_frames()
+				other_impulse = state.get_contact_impulse(i).length()

@@ -25,7 +25,6 @@ var _environment_hit: PhysicsEventContext
 var _environment_hit_source: WeakRef
 var _environment_impulse := Vector3.ZERO
 var _field_velocity := Vector3.ZERO
-var _player_contact_tick := -1
 var _queued_shockwave_dv := 0.0
 
 
@@ -88,11 +87,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var impulse := state.get_contact_impulse(index)
 		contact_impulse += impulse
 		var other := state.get_contact_collider_object(index) as RigidBody3D
-		if not is_instance_valid(other):
-			continue
-		if other is PlayerBall3D:
-			if impulse.length_squared() >= BouncerSlime.DISLODGE_IMPULSE ** 2:
-				_player_contact_tick = tick
+		if not is_instance_valid(other) or other is PlayerBall3D:
 			continue
 		var id := other.get_instance_id()
 		if impulse.length_squared() > 0.000001:
@@ -116,7 +111,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_field_velocity = state.linear_velocity - contact_impulse / mass
 	if not current_contacts.is_empty():
 		PhysicsEventGate.snapshot_contact_motion(self, state, contact_impulse)
-	if is_patrolling and _player_contact_tick != tick:
+	if is_patrolling:
 		if _environment_hit_source != null:
 			PhysicsEventGate.collect_knockdown(self, _environment_hit_source.get_ref())
 		elif _has_field_knockdown():
@@ -126,7 +121,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 func _physics_process(delta: float) -> void:
 	_queued_shockwave_dv = 0.0
 	if is_patrolling:
-		if _player_contact_tick == Engine.get_physics_frames():
+		if PhysicsEventGate.has_player_knockdown(get_instance_id()):
 			# Preserve the solver velocity until the player's direct facts are flushed.
 			pass
 		elif _environment_hit != null:

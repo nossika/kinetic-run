@@ -3,12 +3,14 @@ extends RefCounted
 
 const ENVIRONMENT_MOTION := &"environment_motion_slow_time"
 const MOTION_REST_S := 0.30
+const MIN_INCOMING_SPEED := 1.0
 
 static var _contact_tick := -1
 static var _contact_bodies: Dictionary = {}
 static var _contact_receivers: Dictionary = {}
 static var _contact_motion: Dictionary = {}
 static var _contact_knockdowns: Dictionary = {}
+static var _player_impacts: Dictionary = {}
 static var _contacts_settled := false
 
 var time_s := 0.0
@@ -160,7 +162,32 @@ static func _begin_contact_step() -> void:
 		_contact_receivers.clear()
 		_contact_motion.clear()
 		_contact_knockdowns.clear()
+		_player_impacts.clear()
 		_contacts_settled = false
+
+static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3, ball: PlayerBall3D) -> bool:
+	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
+		return false
+	_begin_contact_step()
+	var impact := ctx.copy_context()
+	var incoming := -ctx.pre_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
+	if incoming:
+		impact.owner = weakref(ball)
+		impact.root_speed = impact.speed
+	else:
+		impact.clear_player_ownership()
+	_player_impacts[target.get_instance_id()] = {"context": impact, "impulse": impulse_on_player.length()}
+	return incoming
+
+static func player_impact(target_id: int) -> PhysicsEventContext:
+	if _contact_tick != Engine.get_physics_frames():
+		return null
+	return _player_impacts.get(target_id, {}).get("context")
+
+static func has_player_knockdown(target_id: int) -> bool:
+	var impact := player_impact(target_id)
+	return impact != null and has_player_owner(impact) \
+		and float(_player_impacts[target_id].impulse) >= BouncerSlime.DISLODGE_IMPULSE
 
 static func collect_environment_contact(entity: RigidBody3D, other: RigidBody3D, impulse: Vector3) -> void:
 	_begin_contact_step()
@@ -196,7 +223,7 @@ static func _incoming_player_root(source_id: int, target_id: int) -> PhysicsEven
 		return null
 	var impulse: Vector3 = _contact_receivers.get(source_id, {}).get(target_id, Vector3.ZERO)
 	var pre_velocity: Vector3 = motion.pre_velocity
-	return root if pre_velocity.dot(impulse.normalized()) >= 1.0 else null
+	return root if pre_velocity.dot(impulse.normalized()) >= MIN_INCOMING_SPEED else null
 
 static func settle_environment_contacts() -> void:
 	if _contacts_settled or _contact_tick != Engine.get_physics_frames():
@@ -205,7 +232,8 @@ static func settle_environment_contacts() -> void:
 	# Publish new ownerless knockdowns before processing any barrel or the fuse itself.
 	for id in _contact_knockdowns:
 		var body := _contact_bodies[id].get_ref() as RigidBody3D
-		if is_instance_valid(body) and not body.is_queued_for_deletion() and _incoming_player_root(_contact_knockdowns[id], id) == null:
+		if is_instance_valid(body) and not body.is_queued_for_deletion() and not has_player_knockdown(id) \
+			and _incoming_player_root(_contact_knockdowns[id], id) == null:
 			record_environment_motion(body)
 	var pending: Array[int] = []
 	for id in _contact_receivers:

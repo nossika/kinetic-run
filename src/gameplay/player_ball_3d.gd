@@ -573,6 +573,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		ctx.kind = _contact_kind(collider)
 		if ctx.kind.is_empty() and collider is StaticBody3D and normal.dot(track_up) >= 0.62:
 			ctx.kind = "floor"
+		if collider is ChainMonster or collider is ExplosiveBarrel:
+			if not PhysicsEventGate.collect_player_impact(collider, ctx, impulse, self):
+				ctx.clear_player_ownership()
 		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
 
 
@@ -602,6 +605,8 @@ func _flush_pending_contact_events() -> void:
 			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
 				_landing_context = ctx
 		elif collider is ChainMonster:
+			if ctx.source_kind != "direct":
+				continue
 			ctx.owner = weakref(self)
 			if not collider.try_contact_knockdown(raw.impulse.length(), ctx):
 				continue
@@ -626,9 +631,7 @@ func _flush_pending_contact_events() -> void:
 		var collider: Node = raw.collider
 		var ctx: PhysicsEventContext = raw.context
 		# Scripted facilities run after the raw contact snapshots and card events.
-		if ctx.kind == "barrel" and not collider.is_detonated:
-			collider.on_ball_contact(self)
-		elif collider.is_in_group("pinball_bumper"):
+		if collider.is_in_group("pinball_bumper"):
 			collider.trigger_bumper_bounce(self, ctx.impact_normal)
 
 

@@ -95,15 +95,19 @@ func _physics_process(_delta: float) -> void:
 func _on_body_entered(body: Node) -> void:
 	if is_detonated:
 		return
-	if body is PlayerBall3D:
-		on_ball_contact(body)
-	elif body is RigidBody3D and _qualifies_rigid_impact(body):
+	if body is RigidBody3D and not body is PlayerBall3D and _qualifies_rigid_impact(body):
 		_native_impacts[body.get_instance_id()] = weakref(body)
 
 
 func _flush_native_impacts() -> void:
 	PhysicsEventGate.settle_environment_contacts()
 	if not is_detonated:
+		var player_hit := PhysicsEventGate.player_impact(get_instance_id())
+		if player_hit != null and PhysicsEventGate.has_player_owner(player_hit):
+			# A qualified incoming player impact takes precedence over indirect hits.
+			detonate(player_hit)
+			_native_impacts.clear()
+			return
 		var origin: PhysicsEventContext
 		var has_impact := false
 		for reference in _native_impacts.values():
@@ -114,8 +118,8 @@ func _flush_native_impacts() -> void:
 			var candidate := PhysicsEventGate.rigid_contact_context(self, other)
 			if candidate != null and (origin == null or candidate.source_kind == "environment"):
 				origin = candidate
-		if has_impact:
-			detonate(origin)
+		if has_impact or player_hit != null:
+			detonate(origin if origin != null else player_hit)
 	_native_impacts.clear()
 
 
