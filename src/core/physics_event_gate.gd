@@ -114,11 +114,12 @@ func observe_support(supported: bool, down_speed: float, delta: float, ctx: Phys
 	stable_ground_time += maxf(0.0, delta)
 	if not _landed and air_time + 0.000001 >= 0.40 and down_speed >= 3.0 and time_s - _last_land + 0.000001 >= 0.60 and time_s >= suppressed_until:
 		_landed = true
-		_last_land = time_s
-		ctx.event_name = "land"
-		ctx.air_time = air_time
-		ctx.vertical_impact = down_speed
-		out.append(ctx)
+		if ctx.source_kind != "environment":
+			_last_land = time_s
+			ctx.event_name = "land"
+			ctx.air_time = air_time
+			ctx.vertical_impact = down_speed
+			out.append(ctx)
 	if stable_ground_time + 0.000001 >= 0.10:
 		air_time = 0.0
 		_landed = false
@@ -181,13 +182,14 @@ static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vect
 	return ctx.contact_snapshot_valid and impulse_on_player.length_squared() > 0.000001 \
 		and -player_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
 
-static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3) -> void:
+static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3, passive_approach: float = 0.0) -> void:
 	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
 		return
 	_begin_contact_step()
 	var id := target.get_instance_id()
 	_contact_bodies[id] = weakref(target)
-	_player_impacts[id] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length()}
+	_player_impacts[id] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length(), "passive_approach": passive_approach,
+		"target_pre": ctx.target_velocity + impulse_on_player / maxf(0.05, target.mass)}
 
 static func player_impact(target_id: int) -> PhysicsEventContext:
 	if _contact_tick != Engine.get_physics_frames():
@@ -259,9 +261,17 @@ static func settle_environment_contacts() -> void:
 			environment_hits[id] = true
 	for id in _player_impacts:
 		var body := _live_contact_body(id)
-		var hit := player_knockdown_impact(id)
-		if body is ChainMonster and body.is_patrolling and hit != null and not has_player_owner(hit) \
-			and not environment_hits.has(id) and _incoming_player_root(_contact_knockdowns.get(id, 0), id) == null:
+		if body == null or environment_hits.has(id):
+			continue
+		var unowned_knockdown: bool = body is ChainMonster and body.is_patrolling \
+			and player_knockdown_impact(id) != null and not has_player_knockdown(id) \
+			and _incoming_player_root(_contact_knockdowns.get(id, 0), id) == null
+		var hit: Dictionary = _player_impacts[id]
+		var ctx: PhysicsEventContext = hit.context
+		var target_pre: Vector3 = _contact_motion.get(id, {}).get("pre_velocity", hit.target_pre)
+		# A passive incoming ball can replace stale motion but cannot donate a player root.
+		var passive_incoming: bool = hit.passive_approach >= MIN_INCOMING_SPEED and hit.passive_approach > target_pre.dot(ctx.impact_normal)
+		if passive_incoming or unowned_knockdown:
 			record_environment_motion(body)
 			environment_hits[id] = true
 	var pending: Array[int] = []

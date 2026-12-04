@@ -29,6 +29,9 @@ func run() -> void:
 	await test_unsampled_environment_relay_only_clears()
 	await test_passive_ball_relay_only_clears()
 	await test_passive_ball_relay_only_clears(true)
+	await test_passive_ball_revokes_crate_root()
+	await test_landing_provenance(true)
+	await test_landing_provenance(false)
 	await test_passive_rail_rebound_does_not_claim_crate()
 	await test_unsampled_relay_revokes_stale_root()
 	await test_barrel_wave_speed_budget("single")
@@ -735,6 +738,141 @@ func test_passive_ball_relay_only_clears(use_crate: bool = false) -> void:
 		assert_false(PhysicsEventGate.has_player_owner(second_blasts[0]), "The outgoing collision must not register the ball as the source")
 	ball.resolve_effects()
 	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "A passive player relay cannot award a barrel boost")
+	await _clean_up(world)
+
+
+func test_passive_ball_revokes_crate_root() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.LEFT * 1.65)
+	var crate := TrackEntityFactory.create_crate(Vector3.ZERO)
+	world.track_generator._spawn_entity(crate)
+	crate.global_position = origin
+	crate.gravity_scale = 0.0
+	var contacts: Array[PhysicsEventContext] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node.get_ref() == crate:
+			contacts.append(ctx))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	for _frame in range(10):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not contacts.is_empty():
+			break
+	assert_true(PhysicsEventGate.motion_context(crate) != null, "A real active hit puts a player root on the crate")
+	assert_eq(rewards.size(), 1, "The first physical hit earns its original smash")
+	contacts.clear()
+	rewards.clear()
+	_place_ball(ball, origin + Vector3.LEFT * 1.65)
+	crate.global_position = origin
+	crate.linear_velocity = Vector3.ZERO
+	crate.angular_velocity = Vector3.ZERO
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 2.0)
+	ball.add_collision_exception_with(barrel)
+	barrel.add_collision_exception_with(ball)
+	var blasts: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	await scene_tree.physics_frame
+	ball.apply_passive_force(Vector3.RIGHT * (22.0 * ball.mass * 60.0), 1.0 / 60.0)
+	for _frame in range(22):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not blasts.is_empty():
+			break
+	assert_gt(contacts.size(), 0, "The force drives the passive ball into the rooted crate")
+	if not contacts.is_empty():
+		assert_eq(contacts[0].source_kind, "environment", "The current ball impact has no player root")
+	assert_true(PhysicsEventGate.motion_context(crate) == null, "The new environmental drive revokes the old root")
+	assert_eq(blasts.size(), 1, "The displaced crate still detonates the barrel through Jolt")
+	if not blasts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "The barrel cannot inherit the revoked root")
+	ball.resolve_effects()
+	assert_eq(rewards.size(), 0, "The passive relay grants no new player events")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "The passive relay grants no script propulsion")
+	barrel.queue_free()
+	crate.global_position = origin
+	crate.linear_velocity = Vector3.ZERO
+	crate.angular_velocity = Vector3.ZERO
+	_place_ball(ball, origin + Vector3.FORWARD * 3.2)
+	var fragment := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(fragment)
+	fragment.global_position = origin + Vector3.LEFT * 1.65
+	fragment.gravity_scale = 0.0
+	var next_barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 2.0)
+	next_barrel.add_collision_exception_with(fragment)
+	fragment.add_collision_exception_with(next_barrel)
+	blasts.clear()
+	receipts.clear()
+	next_barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	await scene_tree.physics_frame
+	var root := ball.make_event_context()
+	root.root_event_id = "fixture:independent-after-passive-ball"
+	ball.claim_entity_motion(fragment, root)
+	fragment.linear_velocity = Vector3.RIGHT * 18.0
+	for _frame in range(25):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	var crate_root := PhysicsEventGate.motion_context(crate)
+	assert_true(crate_root != null and crate_root.root_event_id == root.root_event_id, "A new rooted fragment can reclaim the previously displaced crate")
+	assert_eq(blasts.size(), 1, "The crate physically clears a second barrel")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].root_event_id, root.root_event_id, "Only the new incoming root reaches the second barrel")
+	ball.resolve_effects()
+	assert_false(rewards.any(func(ctx): return ctx.entity_id == PhysicsEventGate.stable_id(crate)), "Replacing motion does not re-award the crate's original smash")
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The legitimate new chain boosts once")
+	await _clean_up(world)
+
+
+func test_landing_provenance(passive: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var catalog := UpgradeCatalog.new()
+	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("landing_drive"))
+	ball.synergy_bus.apply_upgrade(catalog.get_upgrade("landing_wave"))
+	var at := Vector3(30, 12, 0)
+	var floor := _static_box(world, at - Vector3.UP * 0.25, Vector3(10, 0.5, 16))
+	_place_ball(ball, at + Vector3.UP * (ball.current_radius + 0.04))
+	ball.physics_material_override.bounce = 0.0
+	var landings: Array[PhysicsEventContext] = []
+	var floor_hits: Array[PhysicsEventContext] = []
+	var waves: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	ball.normalized_event.connect(func(ctx): landings.append(ctx))
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.contact_snapshot_valid and ctx.source_node.get_ref() == floor and ctx.vertical_impact >= 3.0:
+			floor_hits.append(ctx))
+	ball.effect_queue.wave_processed.connect(func(ctx): waves.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.gravity_scale = 1.0
+	await scene_tree.physics_frame
+	if passive:
+		ball.apply_passive_force(Vector3.UP * (8.5 * ball.mass * 60.0), 1.0 / 60.0)
+	else:
+		ball.linear_velocity = Vector3.UP * 8.5
+	var peak_height := ball.global_position.y
+	for _frame in range(135):
+		await scene_tree.physics_frame
+		peak_height = maxf(peak_height, ball.global_position.y)
+		if not floor_hits.is_empty() and not ball.is_airborne():
+			break
+	assert_gt(peak_height, at.y + ball.current_radius + 1.0, "The ball really rises before returning to the deck")
+	assert_gt(floor_hits.size(), 0, "Jolt reports a real high-speed floor impact")
+	assert_false(ball.is_airborne(), "Landing restores support regardless of provenance")
+	assert_approx(ball.linear_velocity.y, 0.0, 0.25, "The floor still physically arrests the ball's descent")
+	assert_eq(landings.size(), 0 if passive else 1, "Only the normal flight creates a normalized landing")
+	if not landings.is_empty() and not passive:
+		assert_true(PhysicsEventGate.has_player_owner(landings[0]), "The normal landing has a player root")
+	assert_eq(waves.size(), 0 if passive else 1, "Only the normal landing sends the card wave")
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "landing_drive" and receipt.applied_delta_v > 0.0).size(),
+		0 if passive else 1, "Only the normal landing gets scripted forward propulsion")
 	await _clean_up(world)
 
 

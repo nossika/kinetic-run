@@ -51,6 +51,7 @@ var _obstacle_bounce_cooldown: float = 0.0
 var _saved_velocity_pre_step: Vector3 = Vector3.ZERO
 var _passive_velocity := Vector3.ZERO
 var _pending_passive_force_dv := Vector3.ZERO
+var _passive_flight := false
 var _pending_contact_events: Array[Dictionary] = []
 var _last_step_physics_frame: int = -1
 var _is_paused: bool = false
@@ -460,6 +461,7 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_pending_contact_events.clear()
 	_passive_velocity = Vector3.ZERO
 	_pending_passive_force_dv = Vector3.ZERO
+	_passive_flight = false
 	_last_step_physics_frame = -1
 	_paused_freeze = false
 	_paused_linear_vel = Vector3.ZERO
@@ -505,10 +507,12 @@ func get_current_momentum() -> float:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if is_respawning or _is_paused:
 		return
+	var track_up := get_track_basis().y.normalized()
 	var contact_count := state.get_contact_count()
 	if contact_count == 0:
 		_passive_velocity = _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, state.linear_velocity)
 		_pending_passive_force_dv = Vector3.ZERO
+		_observe_passive_takeoff(_passive_velocity, state.linear_velocity, track_up)
 		return
 
 	var ball_origin := state.transform.origin
@@ -556,7 +560,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_pending_passive_force_dv = Vector3.ZERO
 	var player_velocity := v_pre - passive_pre
 	var passive_dv := Vector3.ZERO
-	var track_up := get_track_basis().y.normalized()
+	var supported_impact := false
 	for cid in by_collider:
 		var entry: Dictionary = by_collider[cid]
 		var collider: Node = entry.collider
@@ -583,6 +587,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if ctx.kind.is_empty() and collider is StaticBody3D and normal.dot(track_up) >= 0.62:
 			ctx.kind = "floor"
 		if collider is RigidBody3D:
+			var passive_approach := 0.0
 			if PhysicsEventGate.is_player_incoming(ctx, impulse, player_velocity):
 				ctx.owner = weakref(self)
 				ctx.root_speed = player_velocity.length()
@@ -590,15 +595,24 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			else:
 				passive_dv += impulse / maxf(0.1, mass)
 				ctx.clear_player_ownership()
+				passive_approach = -passive_pre.dot(normal)
 				if not (collider is ExplosiveBarrel or collider is ChainMonster or PhysicsEventGate.has_environment_motion(collider)) \
-					and -passive_pre.dot(normal) < PhysicsEventGate.MIN_INCOMING_SPEED:
+					and passive_approach < PhysicsEventGate.MIN_INCOMING_SPEED:
 					ctx.source_kind = "unattributed"
-			if collider is ChainMonster or collider is ExplosiveBarrel:
-				PhysicsEventGate.collect_player_impact(collider, ctx, impulse)
+			if passive_approach >= PhysicsEventGate.MIN_INCOMING_SPEED or collider is ChainMonster or collider is ExplosiveBarrel:
+				PhysicsEventGate.collect_player_impact(collider, ctx, impulse, passive_approach)
 		elif ctx.contact_snapshot_valid:
 			# A fixed surface redirects incoming momentum; it does not supply a new player root.
 			var passive_approach := maxf(0.0, -passive_pre.dot(normal))
 			var player_approach := maxf(0.0, -player_velocity.dot(normal))
+			if ctx.kind == "floor":
+				supported_impact = true
+				var passive_down := -passive_pre.dot(track_up)
+				if _passive_flight or (passive_down > 0.0 and passive_down >= -player_velocity.dot(track_up)):
+					ctx.clear_player_ownership()
+					# Gravity in an environmental flight is not a new active approach.
+					passive_approach += player_approach
+					player_approach = 0.0
 			if passive_approach > 0.000001:
 				var passive_share := passive_approach / (passive_approach + player_approach)
 				passive_dv += impulse * (passive_share / maxf(0.1, mass))
@@ -606,6 +620,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 					ctx.clear_player_ownership()
 		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
 	_passive_velocity = _limit_passive_velocity(passive_pre + passive_dv, v_post)
+	if supported_impact and v_post.dot(track_up) <= 0.05:
+		_passive_flight = false
+	_observe_passive_takeoff(_passive_velocity, v_post, track_up)
+
+
+func _observe_passive_takeoff(passive: Vector3, velocity: Vector3, up: Vector3) -> void:
+	var passive_up := passive.dot(up)
+	# Keep the launch source through the apex, where the vertical velocity reverses.
+	if passive_up >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_up >= (velocity - passive).dot(up):
+		_passive_flight = true
 
 
 func _limit_passive_velocity(passive: Vector3, actual: Vector3) -> Vector3:
@@ -642,7 +666,7 @@ func _flush_pending_contact_events() -> void:
 			_surface_support_timer = SURFACE_SUPPORT_GRACE
 			if collider.is_in_group("launch_ramp"):
 				_launch_ramp_timer = SURFACE_SUPPORT_GRACE
-			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
+			if ctx.contact_snapshot_valid and (_landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact):
 				_landing_context = ctx
 		elif collider is ChainMonster:
 			if not PhysicsEventGate.has_player_owner(ctx):
@@ -816,6 +840,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		is_respawning = true
 		_passive_velocity = Vector3.ZERO
 		_pending_passive_force_dv = Vector3.ZERO
+		_passive_flight = false
 		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()
 		_surface_support_timer = 0.0
