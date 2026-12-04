@@ -19,6 +19,7 @@ const STUCK_SPEED_THRESHOLD: float = 0.6
 const STUCK_DURATION: float = 1.8
 const AIRBORNE_MIN_TIME: float = 0.22
 const SURFACE_SUPPORT_GRACE: float = 0.08
+const SUPPORT_INTERIOR_MARGIN := 0.00001
 const OBSTACLE_BOUNCE_COOLDOWN: float = 0.18
 const MIN_OBSTACLE_REBOUND_DV: float = 3.2
 const MIN_RAIL_BOUNCE_DV: float = 0.75
@@ -719,33 +720,42 @@ func _sample_support_exit(support: WeakRef, shape_index: int, center: Vector3, u
 	return _is_passive_exit(passive, velocity, passive.slide(up).normalized())
 
 
-# Null means no footprint intersection; zero means the sample ends inside.
+# Null means no interior traversal; zero means the sample ends inside.
 func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up: Vector3) -> Variant:
 	var start := shape.to_local(from)
 	var end := shape.to_local(to)
 	var half: Vector3 = shape.shape.size * 0.5
-	if absf(end.x) <= half.x and absf(end.z) <= half.z:
+	var inner_x := half.x - SUPPORT_INTERIOR_MARGIN
+	var inner_z := half.z - SUPPORT_INTERIOR_MARGIN
+	if absf(end.x) < inner_x and absf(end.z) < inner_z:
 		return Vector3.ZERO
-	var x_interval := _support_axis_interval(start.x, end.x, half.x)
-	var z_interval := _support_axis_interval(start.z, end.z, half.z)
-	var entry := maxf(x_interval.x, z_interval.x)
-	var exit := minf(x_interval.y, z_interval.y)
-	# A segment between exterior samples must actually re-enter, not just graze a corner.
-	var starts_inside := absf(start.x) <= half.x and absf(start.z) <= half.z
-	if not starts_inside and exit <= maxf(0.0, entry) + 0.000001:
+	if inner_x <= 0.0 or inner_z <= 0.0:
 		return null
+	var inside_x := _support_axis_interval(start.x, end.x, inner_x)
+	var inside_z := _support_axis_interval(start.z, end.z, inner_z)
+	var entry := maxf(0.0, maxf(inside_x.x, inside_z.x))
+	var exit := minf(1.0, minf(inside_x.y, inside_z.y))
+	# Only an interval inside the inset rectangle can replace an earlier exit.
+	if exit <= entry + 0.000001:
+		return null
+	var x_time := inside_x.y
+	var z_time := inside_z.y
+	# Use the actual edges for exit order when the segment reaches the outer boundary.
+	if absf(end.x) >= half.x or absf(end.z) >= half.z:
+		x_time = _support_axis_interval(start.x, end.x, half.x).y
+		z_time = _support_axis_interval(start.z, end.z, half.z).y
 	var x_axis := (shape.global_basis.x * signf(end.x)).slide(up).normalized()
 	var z_axis := (shape.global_basis.z * signf(end.z)).slide(up).normalized()
 	# A simultaneous corner crossing has no first edge; use both outward normals.
-	if absf(end.x) >= half.x and absf(end.z) >= half.z and absf(x_interval.y - z_interval.y) <= 0.001:
+	if absf(end.x) >= half.x and absf(end.z) >= half.z and absf(x_time - z_time) <= 0.001:
 		return (x_axis + z_axis).normalized()
-	return x_axis if x_interval.y < z_interval.y else z_axis
+	return x_axis if x_time < z_time else z_axis
 
 
 func _support_axis_interval(start: float, end: float, half_extent: float) -> Vector2:
 	var displacement := end - start
 	if absf(displacement) <= 0.000001:
-		return Vector2(-INF, INF) if absf(start) <= half_extent else Vector2(INF, -INF)
+		return Vector2(-INF, INF) if absf(start) < half_extent else Vector2(INF, -INF)
 	var low := (-half_extent - start) / displacement
 	var high := (half_extent - start) / displacement
 	return Vector2(minf(low, high), maxf(low, high))

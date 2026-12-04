@@ -1225,6 +1225,26 @@ func test_corner_crossing_samples() -> void:
 	var missed_end := shape.to_global(Vector3(0.9, 0.5, -2.0))
 	assert_eq(ball._support_exit_axis(shape, from_side, missed_end, Vector3.UP), null,
 		"An outside-to-outside segment that misses the deck retains the previous exit")
+	var edge_start := shape.to_global(Vector3(1.0, 0.5, 1.2))
+	var edge_end := shape.to_global(Vector3(1.0, 0.5, -1.2))
+	var corner := shape.to_global(Vector3(1.0, 0.5, -1.0))
+	assert_eq(ball._support_exit_axis(shape, edge_start, edge_end, Vector3.UP), null,
+		"Traversing the whole boundary is not re-entry")
+	assert_eq(ball._support_exit_axis(shape, edge_start, corner, Vector3.UP), null,
+		"An endpoint on the corner cannot clear the previous exit")
+	var barely_inside := shape.to_global(Vector3(0.999999, 0.5, 0.0))
+	assert_eq(ball._support_exit_axis(shape, edge_start, barely_inside, Vector3.UP), null,
+		"A near-boundary sample inside numerical tolerance is not re-entry")
+	ball._solver_support_center = edge_start
+	ball._solver_support_exit = PlayerBall3D.SupportExit.PASSIVE
+	ball._solver_support = weakref(deck)
+	ball._solver_support_shape = 0
+	ball._sample_support_exit(weakref(deck), 0, corner, Vector3.UP, Vector3.ZERO, Vector3.FORWARD * 5.0)
+	assert_eq(ball._solver_support_exit, PlayerBall3D.SupportExit.PASSIVE,
+		"Touching the corner with residual support leaves the earlier passive crossing intact")
+	ball._solver_support = null
+	assert_true(ball._sample_support_exit(weakref(deck), 0, edge_end, Vector3.UP, Vector3.ZERO, Vector3.FORWARD * 5.0),
+		"Brushing along the edge before losing support cannot award player ownership")
 	ball._solver_support_center = from_side
 	ball._solver_support_exit = PlayerBall3D.SupportExit.PASSIVE
 	assert_false(ball._sample_support_exit(weakref(deck), 0, past_end, Vector3.UP, Vector3.ZERO, new_axis * 5.0),
