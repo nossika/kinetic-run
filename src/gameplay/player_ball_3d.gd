@@ -23,6 +23,8 @@ const OBSTACLE_BOUNCE_COOLDOWN: float = 0.18
 const MIN_OBSTACLE_REBOUND_DV: float = 3.2
 const MIN_RAIL_BOUNCE_DV: float = 0.75
 
+enum SupportExit { NONE, ACTIVE, PASSIVE }
+
 var event_gate := PhysicsEventGate.new()
 var effect_queue := PhysicsEffectQueue.new()
 var _used_facilities: Dictionary = {}
@@ -55,7 +57,7 @@ var _passive_flight := false
 var _solver_support: WeakRef
 var _solver_support_shape := -1
 var _solver_support_center := Vector3.ZERO
-var _solver_support_crossing := Vector3.ZERO
+var _solver_support_exit := SupportExit.NONE
 var _rigid_contact_velocities: Dictionary = {}
 var _pending_contact_events: Array[Dictionary] = []
 var _last_step_physics_frame: int = -1
@@ -469,7 +471,7 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_passive_flight = false
 	_solver_support = null
 	_solver_support_shape = -1
-	_solver_support_crossing = Vector3.ZERO
+	_solver_support_exit = SupportExit.NONE
 	_rigid_contact_velocities.clear()
 	_last_step_physics_frame = -1
 	_paused_freeze = false
@@ -527,8 +529,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if contact_count == 0:
 		_passive_velocity = _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, state.linear_velocity)
 		_pending_passive_force_dv = Vector3.ZERO
-		var exit_axis := _sample_support_exit(last_support, last_support_shape, state.transform.origin, track_up, _passive_velocity)
-		_observe_passive_takeoff(_passive_velocity, state.linear_velocity, track_up, exit_axis)
+		if _sample_support_exit(last_support, last_support_shape, state.transform.origin, track_up, _passive_velocity, state.linear_velocity):
+			_passive_flight = true
+		_observe_passive_takeoff(_passive_velocity, state.linear_velocity, track_up)
 		return
 
 	var ball_origin := state.transform.origin
@@ -577,9 +580,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Keep externally supplied momentum separate from the ball's own approach.
 	var passive_pre := _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, v_pre)
 	_pending_passive_force_dv = Vector3.ZERO
-	var exit_axis := _sample_support_exit(last_support, last_support_shape, ball_origin, track_up, passive_pre)
-	if exit_axis != Vector3.ZERO:
-		_observe_passive_takeoff(passive_pre, v_pre, track_up, exit_axis)
+	if _sample_support_exit(last_support, last_support_shape, ball_origin, track_up, passive_pre, v_pre):
+		_passive_flight = true
 	if _passive_flight:
 		# Gravity during an ownerless flight does not create active momentum.
 		passive_pre = v_pre
@@ -682,69 +684,82 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_passive_velocity = _limit_passive_velocity(passive_pre + passive_dv, v_post)
 	if supported_impact and v_post.dot(track_up) <= 0.05:
 		_passive_flight = false
-	_observe_passive_takeoff(_passive_velocity, v_post, track_up, exit_axis)
+	_observe_passive_takeoff(_passive_velocity, v_post, track_up)
 
 
-func _sample_support_exit(support: WeakRef, shape_index: int, center: Vector3, up: Vector3, passive: Vector3) -> Vector3:
+func _sample_support_exit(support: WeakRef, shape_index: int, center: Vector3, up: Vector3, passive: Vector3, velocity: Vector3) -> bool:
 	var from := _solver_support_center
-	var crossing := _solver_support_crossing
+	var origin := _solver_support_exit
 	_solver_support_center = center
-	_solver_support_crossing = Vector3.ZERO
+	_solver_support_exit = SupportExit.NONE
 	if support == null:
-		return Vector3.ZERO
+		return false
 	var body := support.get_ref() as StaticBody3D
 	var still_supported := _solver_support != null
 	if still_supported and (_solver_support.get_ref() != body or _solver_support_shape != shape_index):
-		return Vector3.ZERO
+		return false
 	if is_instance_valid(body) and not body.is_queued_for_deletion():
 		var owner_id := body.shape_find_owner(shape_index)
 		var shape := body.shape_owner_get_owner(owner_id) as CollisionShape3D
 		if is_instance_valid(shape) and shape.shape is BoxShape3D:
-			crossing = _support_exit_axis(shape, from, center, up, crossing)
+			var crossing: Variant = _support_exit_axis(shape, from, center, up)
+			if crossing is Vector3:
+				if crossing == Vector3.ZERO:
+					origin = SupportExit.NONE
+				else:
+					# Keep the crossing's provenance while the solver still reports support.
+					origin = SupportExit.PASSIVE if _is_passive_exit(passive, velocity, crossing) else SupportExit.ACTIVE
 			if still_supported:
-				_solver_support_crossing = crossing
-				return Vector3.ZERO
-			return crossing
-	return Vector3.ZERO if still_supported else passive.slide(up).normalized()
+				_solver_support_exit = origin
+			return not still_supported and origin == SupportExit.PASSIVE
+	if still_supported:
+		return false
+	if origin != SupportExit.NONE:
+		return origin == SupportExit.PASSIVE
+	return _is_passive_exit(passive, velocity, passive.slide(up).normalized())
 
 
-func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up: Vector3, earlier_crossing: Vector3) -> Vector3:
+# Null means no footprint intersection; zero means the sample ends inside.
+func _support_exit_axis(shape: CollisionShape3D, from: Vector3, to: Vector3, up: Vector3) -> Variant:
 	var start := shape.to_local(from)
 	var end := shape.to_local(to)
 	var half: Vector3 = shape.shape.size * 0.5
 	if absf(end.x) <= half.x and absf(end.z) <= half.z:
 		return Vector3.ZERO
-	# Jolt may keep supporting the ball after its center crosses the footprint.
-	if earlier_crossing != Vector3.ZERO:
-		return earlier_crossing
-	var x_time := _edge_crossing_time(start.x, end.x, half.x)
-	var z_time := _edge_crossing_time(start.z, end.z, half.z)
-	if x_time == INF and z_time == INF:
-		return Vector3.ZERO
+	var x_interval := _support_axis_interval(start.x, end.x, half.x)
+	var z_interval := _support_axis_interval(start.z, end.z, half.z)
+	var entry := maxf(x_interval.x, z_interval.x)
+	var exit := minf(x_interval.y, z_interval.y)
+	# A segment between exterior samples must actually re-enter, not just graze a corner.
+	var starts_inside := absf(start.x) <= half.x and absf(start.z) <= half.z
+	if not starts_inside and exit <= maxf(0.0, entry) + 0.000001:
+		return null
 	var x_axis := (shape.global_basis.x * signf(end.x)).slide(up).normalized()
 	var z_axis := (shape.global_basis.z * signf(end.z)).slide(up).normalized()
 	# A simultaneous corner crossing has no first edge; use both outward normals.
-	if absf(x_time - z_time) <= 0.001:
+	if absf(end.x) >= half.x and absf(end.z) >= half.z and absf(x_interval.y - z_interval.y) <= 0.001:
 		return (x_axis + z_axis).normalized()
-	return x_axis if x_time < z_time else z_axis
+	return x_axis if x_interval.y < z_interval.y else z_axis
 
 
-func _edge_crossing_time(start: float, end: float, half_extent: float) -> float:
-	var direction := signf(end)
-	if absf(end) <= half_extent or start * direction > half_extent:
-		return INF
-	var edge := half_extent * direction
-	return (edge - start) / (end - start)
+func _support_axis_interval(start: float, end: float, half_extent: float) -> Vector2:
+	var displacement := end - start
+	if absf(displacement) <= 0.000001:
+		return Vector2(-INF, INF) if absf(start) <= half_extent else Vector2(INF, -INF)
+	var low := (-half_extent - start) / displacement
+	var high := (half_extent - start) / displacement
+	return Vector2(minf(low, high), maxf(low, high))
 
 
-func _observe_passive_takeoff(passive: Vector3, velocity: Vector3, up: Vector3, exit_axis: Vector3) -> void:
-	var active := velocity - passive
+func _is_passive_exit(passive: Vector3, velocity: Vector3, axis: Vector3) -> bool:
+	var passive_exit := passive.dot(axis)
+	return passive_exit >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_exit >= (velocity - passive).dot(axis)
+
+
+func _observe_passive_takeoff(passive: Vector3, velocity: Vector3, up: Vector3) -> void:
 	var passive_up := passive.dot(up)
 	# Keep the launch source through the apex, where the vertical velocity reverses.
-	if passive_up >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_up >= active.dot(up):
-		_passive_flight = true
-	var passive_exit := passive.dot(exit_axis)
-	if passive_exit >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_exit >= active.dot(exit_axis):
+	if passive_up >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_up >= (velocity - passive).dot(up):
 		_passive_flight = true
 
 
@@ -966,7 +981,7 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		_passive_flight = false
 		_solver_support = null
 		_solver_support_shape = -1
-		_solver_support_crossing = Vector3.ZERO
+		_solver_support_exit = SupportExit.NONE
 		_rigid_contact_velocities.clear()
 		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()

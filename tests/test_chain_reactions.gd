@@ -45,6 +45,7 @@ func run() -> void:
 	await test_corner_exit_provenance(true)
 	await test_corner_exit_provenance(false)
 	await test_corner_crossing_samples()
+	await test_lingering_support_preserves_exit_provenance()
 	await test_passive_approach_components()
 	await test_monster_wave_speed_clip()
 	await test_landing_provenance(true)
@@ -1205,13 +1206,78 @@ func test_corner_crossing_samples() -> void:
 	var before := shape.to_global(Vector3(0.9, 0.5, -0.8))
 	var after := shape.to_global(Vector3(1.1, 0.5, -1.2))
 	var diagonal := (shape.global_basis.x - shape.global_basis.z).normalized()
-	var actual := ball._support_exit_axis(shape, before, after, Vector3.UP, Vector3.ZERO)
+	var actual: Vector3 = ball._support_exit_axis(shape, before, after, Vector3.UP)
 	assert_true(actual.is_equal_approx(diagonal), "Simultaneous crossings use the corner bisector even with unequal overshoot")
 	var farther := shape.to_global(Vector3(1.15, 0.5, -1.5))
-	assert_true(ball._support_exit_axis(shape, after, farther, Vector3.UP, actual).is_equal_approx(diagonal),
-		"An edge recorded while support lingers is preserved on the next sample")
-	assert_eq(ball._support_exit_axis(shape, after, before, Vector3.UP, actual), Vector3.ZERO,
+	assert_eq(ball._support_exit_axis(shape, after, farther, Vector3.UP), null,
+		"A segment that stays outside cannot replace an already recorded crossing")
+	assert_eq(ball._support_exit_axis(shape, after, before, Vector3.UP), Vector3.ZERO,
 		"Returning inside the footprint clears the earlier crossing")
+	var from_side := shape.to_global(Vector3(1.2, 0.5, 0.0))
+	var past_end := shape.to_global(Vector3(0.5, 0.5, -1.2))
+	var new_axis: Vector3 = ball._support_exit_axis(shape, from_side, past_end, Vector3.UP)
+	assert_true(new_axis.is_equal_approx(-shape.global_basis.z.normalized()),
+		"An outside-to-outside segment through the deck records a new exit")
+	var near_corner := shape.to_global(Vector3(0.99995, 0.5, -1.00005))
+	var single_axis: Vector3 = ball._support_exit_axis(shape, shape.to_global(Vector3(0.8, 0.5, -0.8)), near_corner, Vector3.UP)
+	assert_true(single_axis.is_equal_approx(-shape.global_basis.z.normalized()),
+		"A near-simultaneous but uncrossed edge cannot contribute its normal")
+	var missed_end := shape.to_global(Vector3(0.9, 0.5, -2.0))
+	assert_eq(ball._support_exit_axis(shape, from_side, missed_end, Vector3.UP), null,
+		"An outside-to-outside segment that misses the deck retains the previous exit")
+	ball._solver_support_center = from_side
+	ball._solver_support_exit = PlayerBall3D.SupportExit.PASSIVE
+	assert_false(ball._sample_support_exit(weakref(deck), 0, past_end, Vector3.UP, Vector3.ZERO, new_axis * 5.0),
+		"The new active exit replaces the previously passive exit")
+	await _clean_up(world)
+
+
+func test_lingering_support_preserves_exit_provenance() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.track_reference = null
+	ball.safe_flight_provider = func(): return true
+	ball.synergy_bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	var at := Vector3(30, 24, 0)
+	_static_box(world, at - Vector3.UP * 0.25, Vector3(2, 0.5, 4))
+	_place_ball(ball, at + Vector3(0.95, ball.current_radius + 0.02, 0.0))
+	ball.physics_material_override.friction = 0.0
+	ball.physics_material_override.bounce = 0.0
+	var receipts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+	assert_true(ball._solver_support != null, "Jolt reports support before the crossing")
+	ball.apply_passive_force(Vector3.RIGHT * (2.5 * ball.mass * 60.0), 1.0 / 60.0)
+	for _frame in range(12):
+		await scene_tree.physics_frame
+		if ball._solver_support_exit != PlayerBall3D.SupportExit.NONE:
+			break
+	assert_true(ball._solver_support != null and ball._solver_support_exit == PlayerBall3D.SupportExit.PASSIVE, "Jolt still supports the ball after it has crossed by wind")
+	assert_gt(ball.global_position.x - at.x, 1.0, "The environmental crossing has already happened")
+	assert_gt(ball._passive_velocity.x, 1.0, "The crossing initially has qualifying passive momentum")
+	ball.linear_velocity = Vector3(0.35, ball.linear_velocity.y, -8.0)
+	for _frame in range(85):
+		await scene_tree.physics_frame
+		if ball.event_gate.air_time > BalanceConfig.AIR_IGNITION_DELAY + 0.05:
+			break
+	assert_true(ball._solver_support == null and ball.is_airborne(), "The ball actually falls after the brake")
+	assert_gt(ball.event_gate.air_time, BalanceConfig.AIR_IGNITION_DELAY, "The flight lasts long enough to attempt ignition")
+	assert_lt(absf(ball.linear_velocity.x), 1.0, "At takeoff the side velocity has lost its qualifying magnitude")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "air_ignition" and receipt.applied_delta_v > 0.0),
+		"Braking after the passive crossing cannot turn the flight into a player ignition")
+	var barrel := _spawn_review_barrel(world, ball.global_position + Vector3.DOWN * 2.1 + ball.linear_velocity.slide(Vector3.UP) * 0.06)
+	var blasts: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_eq(blasts.size(), 1, "The braked ball still physically clears a barrel")
+	if not blasts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(blasts[0]), "The barrel cannot inherit a player root after the passive exit")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0),
+		"The braked flight cannot award barrel propulsion")
 	await _clean_up(world)
 
 
