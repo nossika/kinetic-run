@@ -182,19 +182,24 @@ static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vect
 	return ctx.contact_snapshot_valid and impulse_on_player.length_squared() > 0.000001 \
 		and -player_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
 
-static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3, passive_approach: float = 0.0) -> void:
-	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
+static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3,
+		passive_approach: float = 0.0, previous_target_velocity: Variant = null) -> void:
+	# A zero-reported relay can revoke stale motion, but cannot trigger a native impact.
+	if not ctx.contact_snapshot_valid and not previous_target_velocity is Vector3:
 		return
 	_begin_contact_step()
 	var id := target.get_instance_id()
 	_contact_bodies[id] = weakref(target)
+	var target_pre: Vector3 = previous_target_velocity if previous_target_velocity is Vector3 \
+		else ctx.target_velocity + impulse_on_player / maxf(0.05, target.mass)
 	_player_impacts[id] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length(), "passive_approach": passive_approach,
-		"target_pre": ctx.target_velocity + impulse_on_player / maxf(0.05, target.mass)}
+		"target_pre": target_pre}
 
 static func player_impact(target_id: int) -> PhysicsEventContext:
 	if _contact_tick != Engine.get_physics_frames():
 		return null
-	return _player_impacts.get(target_id, {}).get("context")
+	var ctx: PhysicsEventContext = _player_impacts.get(target_id, {}).get("context")
+	return ctx if ctx != null and ctx.contact_snapshot_valid else null
 
 static func has_player_knockdown(target_id: int) -> bool:
 	return has_player_owner(player_knockdown_impact(target_id))
