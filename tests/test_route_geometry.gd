@@ -6,6 +6,8 @@ func run() -> void:
 	await test_central_crossing_keeps_ignition()
 	await test_central_crossing_keeps_ignition(true)
 	await test_unreachable_central_flight_cannot_ignite()
+	await test_flight_reaching_fork_from_approach(false)
+	await test_flight_reaching_fork_from_approach(true)
 	await test_fork_fall_rescue_returns_supported_anchor()
 	await test_largest_chassis_clear_both_branches_and_cross()
 	await test_generated_fork_probe_keeps_real_encounter()
@@ -144,6 +146,58 @@ func test_unreachable_central_flight_cannot_ignite() -> void:
 	assert_true(was_in_envelope_at_threshold, "The real Jolt arc is high enough at ignition time")
 	assert_true(ball.is_respawning, "The forward arc falls through the original gap before the merge")
 	assert_eq(boosts.size(), 0, "Air above a real void cannot ignite without a reachable landing")
+	gen.queue_free()
+	await scene_tree.process_frame
+
+
+func test_flight_reaching_fork_from_approach(lands_on_entry: bool) -> void:
+	var fixture := await _fork_world()
+	var gen: TrackGenerator3D = fixture.gen
+	var ez: float = fixture.record.entry_z
+	var ball := PlayerBall3D.new()
+	gen.add_child(ball)
+	ball.set_physics_process(false)
+	var bus := PhysicsSynergyBus.new()
+	ball.setup(bus)
+	ball.track_reference = gen.get_track_root()
+	ball.safe_flight_provider = func(): return gen.has_safe_flight_region(gen.world_to_track_local(ball.global_position))
+	bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	LateralThrustController.new().apply_vertical_gravity_to_space(gen.get_world_3d().space)
+	var approach := 34.0 if lands_on_entry else 26.0
+	ball.reset_for_track(gen.track_local_to_world(Vector3(0, 3.1, ez + approach)))
+	ball.safe_floor_y = 0.0
+	ball.linear_velocity = ball.get_track_basis() * Vector3(0, 10.8, -32.0)
+	var boost_positions: Array[Vector3] = []
+	var entry_contacts: Array[Vector3] = []
+	ball.effect_receipt.connect(func(receipt):
+		if receipt.source_id == "air_ignition" and receipt.get("applied_delta_v", 0.0) > 0.0:
+			boost_positions.append(gen.world_to_track_local(ball.global_position)))
+	ball.contact_snapshot.connect(func(ctx):
+		var point := gen.world_to_track_local(ctx.world_pos)
+		if ctx.kind == "floor" and point.z <= ez and point.z > ez - RouteGeometry.ENTRY_LENGTH:
+			entry_contacts.append(point))
+	var threshold := Vector3.INF
+	var passed_below_gap := false
+	for _frame in range(120):
+		await scene_tree.physics_frame
+		var local := gen.world_to_track_local(ball.global_position)
+		passed_below_gap = passed_below_gap or (local.y < 0.0 and absf(local.x) < 0.5 \
+			and local.z < ez - RouteGeometry.ENTRY_LENGTH and local.z > ez - RouteGeometry.MERGE_OFFSET)
+		ball.step_ball(1.0 / 60.0, 0.0)
+		if threshold == Vector3.INF and ball.event_gate.air_time + 0.000001 >= BalanceConfig.AIR_IGNITION_DELAY:
+			threshold = local
+		if ball.is_respawning or not entry_contacts.is_empty():
+			break
+	assert_true(threshold != Vector3.INF and threshold.z > ez and gen.has_safe_flight_region(threshold),
+		"The real airborne ignition threshold is reached before the fork in eligible airspace")
+	if lands_on_entry:
+		assert_false(entry_contacts.is_empty(), "A shorter flight reaches real support on the fork entry platform")
+		assert_eq(boost_positions.size(), 1, "The approaching flight with a supported landing ignites once")
+		assert_true(boost_positions.size() == 1 and boost_positions[0].z > ez, "The supported flight ignites before it enters the fork")
+	else:
+		assert_true(passed_below_gap and ball.is_respawning, "The approach overshoots the entry platform and falls into the central gap")
+		assert_eq(boost_positions.size(), 0, "An approaching flight that will miss the fork cannot ignite")
+	print("FORK APPROACH entry_landing=%s threshold_offset=%.3f ignition_count=%d" % [lands_on_entry, ez - threshold.z, boost_positions.size()])
 	gen.queue_free()
 	await scene_tree.process_frame
 

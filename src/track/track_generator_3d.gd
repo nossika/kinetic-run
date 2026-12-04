@@ -231,18 +231,32 @@ func has_safe_flight_region(local_pos: Vector3) -> bool:
 
 
 func expects_fork_support(ball: PlayerBall3D) -> bool:
-	var local_pos := world_to_track_local(ball.global_position)
-	if not is_fork_span(local_pos):
+	if plan == null:
 		return true
+	var local_pos := world_to_track_local(ball.global_position)
 	var basis := _track_root.global_basis.orthonormalized()
 	# Include the normal forward drive, but not hypothetical steering or the ignition reward.
+	var local_velocity := basis.inverse() * ball.linear_velocity
 	var local_acceleration := basis.inverse() * ball.get_gravity()
 	local_acceleration.z -= 3.2 * ball.synergy_bus.stats.get_stat("forward_drive_mult")
-	var touchdown := RouteGeometry.deck_touchdown(local_pos, basis.inverse() * ball.linear_velocity,
-		local_acceleration, ball.current_radius)
-	if touchdown.is_empty() or touchdown.center.z <= finish_z or touchdown.center.z >= plan.start_z:
-		return false
-	return not _ray_support(touchdown.center, ball.current_radius, true).is_empty()
+	var touchdown := RouteGeometry.deck_touchdown(local_pos, local_velocity, local_acceleration, ball.current_radius)
+	if touchdown.is_empty():
+		return not is_fork_span(local_pos)
+	var landing: Vector3 = touchdown.center
+	var min_z := minf(local_pos.z, landing.z)
+	var max_z := maxf(local_pos.z, landing.z)
+	# Check the full longitudinal sweep, even if the ball turns around before touchdown.
+	if not is_zero_approx(local_acceleration.z):
+		var turn_time := -local_velocity.z / local_acceleration.z
+		if turn_time > 0.0 and turn_time < float(touchdown.time):
+			var turn_z := local_pos.z + 0.5 * local_velocity.z * turn_time
+			min_z = minf(min_z, turn_z)
+			max_z = maxf(max_z, turn_z)
+	for record in plan.records_in_range(plan.start_z - max_z, plan.start_z - min_z):
+		if not record.get("branches", []).is_empty():
+			return landing.z > finish_z and landing.z < plan.start_z \
+				and not _ray_support(landing, ball.current_radius, true).is_empty()
+	return true
 
 
 func is_hazard_span(local_pos: Vector3) -> bool:

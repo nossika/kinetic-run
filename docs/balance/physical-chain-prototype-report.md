@@ -133,3 +133,19 @@ TDD 在 `a92cde7` 上先跑 `./scripts/test.sh --suite=test_route_geometry --sui
 ```
 
 TDD 红测分别复现落空仍点火、缺少正式生成探针。最终指定回归 5 套件 1,049 条、全量 18 套件 58,310 条断言通过，零失败。原有空岔路的 9 条 12 m/s 样本仍完成。未进入 Task 4。
+
+### Task 3 最终复审：入口前点火
+
+落点检查现在覆盖从当前球位到预测触地的纵向轨迹，而非等球进入岔路才检查。预测跨入当前或下一岔路时，落点必须有真实静态路面支撑；没有经过岔路的飞行仍走原规则。预测沿用当前速度、世界重力与普通前向驱动，不预支点火加速或未来侧推。
+
+- 真实 Jolt 红测（seed `1001`、第 20 关首个岔路、初速本地 `(0, 10.8, -32) m/s`）：`0.80 s` 时距岔路入口还有 `2.030 m`，随后越过入口台、掉入中央空隙并触发救援。旧版发一次点火，新版零次；红测仅点火断言失败。
+- 同速对照在 `0.80 s` 时距入口 `10.030 m`，在进入岔路前点火一次并实际接触入口台。原有对岸和汇合台的真实落地对照仍各点火一次。
+
+```sh
+./scripts/test.sh --suite=test_route_geometry
+./scripts/test.sh --suite=test_route_geometry --suite=test_ring_upgrades --suite=test_streaming_track --suite=test_track_generator
+./scripts/test.sh
+./scripts/chain-probe.sh --case=generated_fork --seed=1001 --shape=all --entry-speed=12 --output=res://build/balance/chain-fork-generated-approach-review.jsonl
+```
+
+指定回归 5 套件 1,058 条、全量 18 套件 58,319 条断言通过，零失败。第 4 关正式生成记录 `endless-v3:1001:4:10` 保留 9 个遭遇，三球形左右 6 次均到达汇合测点，零坠落，耗时 `2.217–3.710 s`。正式探针仍是自动侧推，真人选线、可读性与自然起跳未验证。未进入 Task 4。
