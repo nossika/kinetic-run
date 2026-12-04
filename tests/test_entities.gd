@@ -1046,6 +1046,7 @@ func _test_wind_zone_3d_vectors_synergy_and_indiscriminate_rigidbodies() -> void
 func _wave_context(ball: PlayerBall3D, origin: Vector3) -> PhysicsEventContext:
 	var ctx := ball.make_event_context(0.0, Vector3.UP, origin)
 	ctx.owner = weakref(ball)
+	ctx.root_event_id = "fixture:wave:%s" % ctx.physics_tick
 	ctx.wave_radius = 6.5
 	ctx.root_speed = maxf(10.0, ctx.speed)
 	return ctx

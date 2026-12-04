@@ -87,10 +87,10 @@ func observe_contact(ctx: PhysicsEventContext) -> Array[PhysicsEventContext]:
 		if ctx.source_kind == "environment":
 			mark_environment_displacement(id)
 			return out
-		if ctx.source_kind != "direct" and ctx.source_kind != "derived":
+		if not has_player_owner(ctx):
 			return out
 		# A fresh incoming player impact is not a retroactive claim on an old displacement.
-		var direct_hit := ctx.source_kind == "direct" and ctx.contact_snapshot_valid and has_player_owner(ctx)
+		var direct_hit := ctx.source_kind == "direct" and ctx.contact_snapshot_valid
 		if _rewarded.has(id) or (not direct_hit and int(_environment.get(id, ctx.physics_tick)) < ctx.physics_tick):
 			return out
 		if ctx.target_delta_v + 0.000001 < 1.5:
@@ -134,7 +134,8 @@ static func is_chain_contact_target(entity: Node) -> bool:
 		and not entity.is_queued_for_deletion() and entity.has_method("apply_shockwave")
 
 static func has_player_owner(ctx: PhysicsEventContext) -> bool:
-	return ctx.source_kind != "environment" and ctx.owner != null and ctx.owner.get_ref() is PlayerBall3D
+	return ctx != null and ctx.source_kind in ["direct", "derived"] and not ctx.root_event_id.is_empty() \
+		and ctx.owner != null and ctx.owner.get_ref() is PlayerBall3D
 
 static func record_environment_displacement(entity: Node, tick: int) -> void:
 	if not entity.has_meta("environment_displacement_tick"):
@@ -176,23 +177,15 @@ static func _begin_contact_step() -> void:
 		_player_impacts.clear()
 		_contacts_settled = false
 
-static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vector3) -> bool:
+static func is_player_incoming(ctx: PhysicsEventContext, impulse_on_player: Vector3, player_velocity: Vector3) -> bool:
 	return ctx.contact_snapshot_valid and impulse_on_player.length_squared() > 0.000001 \
-		and -ctx.pre_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
+		and -player_velocity.dot(ctx.impact_normal) >= MIN_INCOMING_SPEED
 
-static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3, ball: PlayerBall3D) -> bool:
+static func collect_player_impact(target: RigidBody3D, ctx: PhysicsEventContext, impulse_on_player: Vector3) -> void:
 	if not ctx.contact_snapshot_valid or impulse_on_player.length_squared() <= 0.000001:
-		return false
+		return
 	_begin_contact_step()
-	var impact := ctx.copy_context()
-	var incoming := is_player_incoming(ctx, impulse_on_player)
-	if incoming:
-		impact.owner = weakref(ball)
-		impact.root_speed = impact.speed
-	else:
-		impact.clear_player_ownership()
-	_player_impacts[target.get_instance_id()] = {"context": impact, "impulse": impulse_on_player.length()}
-	return incoming
+	_player_impacts[target.get_instance_id()] = {"context": ctx.copy_context(), "impulse": impulse_on_player.length()}
 
 static func player_impact(target_id: int) -> PhysicsEventContext:
 	if _contact_tick != Engine.get_physics_frames():
@@ -239,7 +232,7 @@ static func debris_knockdown_origin(entity: RigidBody3D) -> PhysicsEventContext:
 static func _incoming_player_root(source_id: int, target_id: int) -> PhysicsEventContext:
 	var motion: Dictionary = _contact_motion.get(source_id, {})
 	var root: PhysicsEventContext = motion.get("root")
-	return root if root != null and _incoming_speed(source_id, target_id) >= MIN_INCOMING_SPEED else null
+	return root if has_player_owner(root) and _incoming_speed(source_id, target_id) >= MIN_INCOMING_SPEED else null
 
 static func _incoming_speed(source_id: int, target_id: int) -> float:
 	var impulse: Vector3 = _contact_receivers.get(source_id, {}).get(target_id, Vector3.ZERO)
@@ -331,7 +324,14 @@ static func rigid_contact_context(entity: RigidBody3D, other: RigidBody3D) -> Ph
 		var ctx := PhysicsEventContext.new()
 		ctx.clear_player_ownership()
 		return ctx
-	return null if native_contact else motion_context(other)
+	return null
+
+static func rigid_impact_speed(target: RigidBody3D, source: RigidBody3D, impulse_on_target: Vector3) -> float:
+	var target_pre: Vector3 = _contact_motion.get(target.get_instance_id(), {}).get(
+		"pre_velocity", target.linear_velocity - impulse_on_target / maxf(0.05, target.mass))
+	var source_pre: Vector3 = _contact_motion.get(source.get_instance_id(), {}).get(
+		"pre_velocity", source.linear_velocity + impulse_on_target / maxf(0.05, source.mass))
+	return maxf(target_pre.distance_to(source_pre), target.linear_velocity.distance_to(source.linear_velocity))
 
 static func apply_wave_impulse(entity: RigidBody3D, ctx: PhysicsEventContext, impulse: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
 	if ctx.source_kind == "environment" and not entity.freeze and impulse.length_squared() > 0.000001:
@@ -395,7 +395,7 @@ static func motion_context(entity: Node) -> PhysicsEventContext:
 	if not entity.has_meta("player_owned_root"):
 		return null
 	var ctx: PhysicsEventContext = entity.get_meta("player_owned_root", null)
-	if ctx == null or ctx.owner == null:
+	if not has_player_owner(ctx):
 		return null
 	var ball = ctx.owner.get_ref()
 	if not is_instance_valid(ball):

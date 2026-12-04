@@ -49,6 +49,8 @@ var _peak_downward_speed: float = 0.0
 var _rail_bounce_cooldown: float = 0.0
 var _obstacle_bounce_cooldown: float = 0.0
 var _saved_velocity_pre_step: Vector3 = Vector3.ZERO
+var _passive_velocity := Vector3.ZERO
+var _pending_passive_force_dv := Vector3.ZERO
 var _pending_contact_events: Array[Dictionary] = []
 var _last_step_physics_frame: int = -1
 var _is_paused: bool = false
@@ -456,6 +458,8 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_rail_bounce_cooldown = 0.0
 	_obstacle_bounce_cooldown = 0.0
 	_pending_contact_events.clear()
+	_passive_velocity = Vector3.ZERO
+	_pending_passive_force_dv = Vector3.ZERO
 	_last_step_physics_frame = -1
 	_paused_freeze = false
 	_paused_linear_vel = Vector3.ZERO
@@ -502,7 +506,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if is_respawning or _is_paused:
 		return
 	var contact_count := state.get_contact_count()
-	if contact_count <= 0:
+	if contact_count == 0:
+		_passive_velocity = _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, state.linear_velocity)
+		_pending_passive_force_dv = Vector3.ZERO
 		return
 
 	var ball_origin := state.transform.origin
@@ -545,7 +551,11 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Jolt contact impulses are the solver's completed-step impulses. Reconstruct
 	# the immediately adjacent pre-solve translational velocity, not last frame.
 	var v_pre := v_post - total_contact_impulse / maxf(0.1, mass)
-	var valid_snapshot := total_contact_impulse.length_squared() > 0.000001 and v_pre.is_finite() and v_post.is_finite()
+	# Keep externally supplied momentum separate from the ball's own approach.
+	var passive_pre := _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, v_pre)
+	_pending_passive_force_dv = Vector3.ZERO
+	var player_velocity := v_pre - passive_pre
+	var passive_dv := Vector3.ZERO
 	var track_up := get_track_basis().y.normalized()
 	for cid in by_collider:
 		var entry: Dictionary = by_collider[cid]
@@ -556,10 +566,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			maxf(0.0, -v_pre.dot(track_up)), normal, entry.pos_sum / float(entry.count))
 		ctx.physics_tick = Engine.get_physics_frames()
 		ctx.entity_id = PhysicsEventGate.stable_id(collider)
-		ctx.root_event_id = "%s:%s:direct" % [ctx.physics_tick, ctx.entity_id]
 		ctx.pre_velocity = v_pre
 		ctx.post_velocity = v_post
-		ctx.contact_snapshot_valid = valid_snapshot
+		ctx.contact_snapshot_valid = impulse.length_squared() > 0.000001 and v_pre.is_finite() and v_post.is_finite()
 		ctx.track_up = track_up
 		ctx.rescue_suppressed = is_respawning
 		var target_pre := Vector3.ZERO
@@ -573,10 +582,31 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		ctx.kind = _contact_kind(collider)
 		if ctx.kind.is_empty() and collider is StaticBody3D and normal.dot(track_up) >= 0.62:
 			ctx.kind = "floor"
-		if collider is ChainMonster or collider is ExplosiveBarrel:
-			if not PhysicsEventGate.collect_player_impact(collider, ctx, impulse, self):
+		if collider is RigidBody3D:
+			if PhysicsEventGate.is_player_incoming(ctx, impulse, player_velocity):
+				ctx.owner = weakref(self)
+				ctx.root_speed = player_velocity.length()
+				ctx.root_event_id = "%s:%s:direct" % [ctx.physics_tick, ctx.entity_id]
+			else:
+				passive_dv += impulse / maxf(0.1, mass)
 				ctx.clear_player_ownership()
+				if not (collider is ExplosiveBarrel or collider is ChainMonster or PhysicsEventGate.has_environment_motion(collider)) \
+					and -passive_pre.dot(normal) < PhysicsEventGate.MIN_INCOMING_SPEED:
+					ctx.source_kind = "unattributed"
+			if collider is ChainMonster or collider is ExplosiveBarrel:
+				PhysicsEventGate.collect_player_impact(collider, ctx, impulse)
 		_pending_contact_events.append({"collider": collider, "context": ctx, "impulse": impulse})
+	_passive_velocity = _limit_passive_velocity(passive_pre + passive_dv, v_post)
+
+
+func _limit_passive_velocity(passive: Vector3, actual: Vector3) -> Vector3:
+	var axis := passive.normalized()
+	return axis * clampf(actual.dot(axis), 0.0, passive.length())
+
+
+func apply_passive_force(force: Vector3, delta: float) -> void:
+	_pending_passive_force_dv += force * (delta / maxf(0.1, mass))
+	apply_central_force(force)
 
 
 func _flush_pending_contact_events() -> void:
@@ -596,14 +626,6 @@ func _flush_pending_contact_events() -> void:
 			continue
 		var ctx: PhysicsEventContext = raw.context
 		ctx.source_node = weakref(collider)
-		var ordinary_body := collider is RigidBody3D and not collider is ChainMonster and ctx.kind in ["movable", "heavy"]
-		if ordinary_body:
-			if PhysicsEventGate.is_player_incoming(ctx, raw.impulse):
-				ctx.owner = weakref(self)
-			else:
-				ctx.clear_player_ownership()
-				if not PhysicsEventGate.has_environment_motion(collider):
-					ctx.source_kind = "unattributed"
 		contact_snapshot.emit(ctx)
 		if collider.has_meta("environment_displacement_tick"):
 			event_gate._environment[ctx.entity_id] = int(collider.get_meta("environment_displacement_tick"))
@@ -614,9 +636,8 @@ func _flush_pending_contact_events() -> void:
 			if _landing_context == null or ctx.vertical_impact > _landing_context.vertical_impact:
 				_landing_context = ctx
 		elif collider is ChainMonster:
-			if ctx.source_kind != "direct":
+			if not PhysicsEventGate.has_player_owner(ctx):
 				continue
-			ctx.owner = weakref(self)
 			if not collider.try_contact_knockdown(raw.impulse.length(), ctx):
 				continue
 		elif ctx.kind in ["movable", "heavy"]:
@@ -630,7 +651,7 @@ func _flush_pending_contact_events() -> void:
 				collider.has_yielded_smash = true
 			accepted.append(event)
 		facilities.append(raw)
-		if ctx.kind in ["movable", "heavy"] and ctx.source_kind == "direct" and ctx.target_delta_v > 0.0:
+		if ctx.kind in ["movable", "heavy"] and PhysicsEventGate.has_player_owner(ctx) and ctx.target_delta_v > 0.0:
 			claim_entity_motion(collider, ctx)
 	for event in accepted:
 		_emit_normalized_event(event)
@@ -648,6 +669,8 @@ func _emit_normalized_event(ctx: PhysicsEventContext) -> void:
 	if ctx.event_name in ["land", "rebound"]:
 		_loss_release_pending = true
 	ctx.owner = weakref(self)
+	if ctx.root_event_id.is_empty():
+		ctx.root_event_id = "%s:%s:%s" % [ctx.physics_tick, ctx.entity_id, ctx.event_name]
 	if ctx.root_speed <= 0.0:
 		ctx.root_speed = ctx.speed
 	normalized_event.emit(ctx)
@@ -690,6 +713,8 @@ func _contact_kind(entity: Node) -> String:
 	return ""
 
 func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
+	if ctx.root_event_id.is_empty() or ctx.source_kind not in ["direct", "derived"]:
+		return
 	if ctx.source_kind == "direct":
 		entity.remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
 	ctx.owner = weakref(self)
@@ -699,9 +724,9 @@ func claim_entity_motion(entity: RigidBody3D, ctx: PhysicsEventContext) -> void:
 	entity.set_meta("player_owned_root", ctx.copy_context())
 
 func notify_derived_impact(entity: RigidBody3D, velocity_change: Vector3, origin: PhysicsEventContext, environment_revision: int = -1) -> void:
-	if is_respawning or _is_paused or origin.source_kind == "environment":
+	if is_respawning or _is_paused or not PhysicsEventGate.has_player_owner(origin) or origin.owner.get_ref() != self:
 		return
-	var confirmed_contact: bool = environment_revision >= 0 and PhysicsEventGate.has_player_owner(origin) and origin.owner.get_ref() == self
+	var confirmed_contact := environment_revision >= 0
 	if confirmed_contact:
 		# Native contact already settled motion; a newer environment hit cancels the queued reward.
 		if environment_revision != PhysicsEventGate.environment_motion_revision(entity):
@@ -780,6 +805,8 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		if generator != null:
 			last_safe_pos = generator.resolve_respawn_anchor(local_pos, last_safe_pos, current_radius)
 		is_respawning = true
+		_passive_velocity = Vector3.ZERO
+		_pending_passive_force_dv = Vector3.ZERO
 		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()
 		_surface_support_timer = 0.0

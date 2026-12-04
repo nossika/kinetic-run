@@ -495,7 +495,7 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	world.track_generator.bonus_ring_collected.emit(null)
 	assert_approx(world.run_state.time_remaining, 20.0, 0.01, "Ring collection never changes time")
 
-	# 2. Debris-triggered barrel blast boosts nearby ball without double-boosting ball-triggered blasts
+	# 2. Player-triggered barrel boosts once; unowned debris only clears.
 	var barrel_ball = TrackEntityFactory.create_explosive_barrel(Vector3(0.0, 0.65, -20.0))
 	world.track_generator._spawn_entity(barrel_ball)
 	world.player_ball.global_position = world.track_generator.track_local_to_world(Vector3(0.0, 0.7, -21.0))
@@ -516,7 +516,8 @@ func _test_hud_seed_modal_pause_bonus_ring_and_summary_seed_actions() -> void:
 	fast_debris.linear_velocity = Vector3(0.0, 4.0, -15.0)
 	barrel_debris.on_body_contact(fast_debris)
 	world.player_ball.resolve_effects()
-	assert_gt(world.player_ball.linear_velocity.length(), 12.0, "Debris-triggered barrel gives nearby ball a single distance-scaled base boost")
+	assert_true(barrel_debris.is_detonated, "Unowned debris can still detonate a barrel")
+	assert_approx(world.player_ball.linear_velocity.length(), 10.0, 0.01, "Unowned debris cannot give the nearby player a scripted boost")
 
 	# Distant barrel detonation (> 42m away) does not shake ChaseCamera3D
 	world.chase_camera._shake_trauma = 0.0

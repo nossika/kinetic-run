@@ -222,12 +222,12 @@ func _physics_process(delta: float) -> void:
 			continue
 
 		if rb is PlayerBall3D:
-			_apply_wind_to_ball(rb as PlayerBall3D, w_world)
+			_apply_wind_to_ball(rb as PlayerBall3D, w_world, delta)
 		elif blow_obstacles:
 			_apply_wind_to_obstacle(rb, w_world, max_wind_speed)
 
 
-func _apply_wind_to_ball(ball: PlayerBall3D, w_world: Vector3) -> void:
+func _apply_wind_to_ball(ball: PlayerBall3D, w_world: Vector3, delta: float) -> void:
 	if ball.is_respawning or ball._is_paused:
 		return
 	var area_scale := pow(ball.current_radius / StatSheet.BASE_RADIUS, 1.5)
@@ -249,7 +249,7 @@ func _apply_wind_to_ball(ball: PlayerBall3D, w_world: Vector3) -> void:
 			if up_comp > 0.0:
 				f_vec += up_dir * (up_comp * (ext_mult - 1.0))
 
-	ball.apply_central_force(f_vec)
+	ball.apply_passive_force(f_vec, delta)
 
 
 func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: float) -> void:
@@ -268,16 +268,16 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		if ab.blocker_type == "soft_balloon":
 			var balloon_max_speed := clampf(wind_force_newtons * 0.25, 5.5, 9.0)
 			var balloon_rel := clampf(1.0 - (along_v / balloon_max_speed), 0.0, 1.25)
-			rb.apply_central_force(w_world * (wind_force_newtons * 0.24 * balloon_rel))
+			PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * 0.24 * balloon_rel))
 		else:
-			rb.apply_central_force(w_world * (wind_force_newtons * area_ab * rel_factor))
+			PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * area_ab * rel_factor))
 		return
 
 	if rb is BouncerSlime:
 		var slime := rb as BouncerSlime
 		if slime.is_patrolling:
 			return
-		rb.apply_central_force(w_world * (wind_force_newtons * 1.0 * rel_factor))
+		PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * rel_factor))
 		return
 
 	if rb is WoodenPin:
@@ -310,13 +310,7 @@ func _apply_wind_to_obstacle(rb: RigidBody3D, w_world: Vector3, max_wind_speed: 
 		if barrel.is_detonated:
 			if f_barrel >= 8.0:
 				barrel.sleeping = false
-			barrel.apply_central_force(w_world * f_barrel)
-		else:
-			PhysicsEventGate.apply_environment_force(barrel, w_world * f_barrel)
+		PhysicsEventGate.apply_environment_force(barrel, w_world * f_barrel)
 		return
 
-	if rb is ShieldBrute:
-		PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * 1.10 * rel_factor))
-		return
-
-	rb.apply_central_force(w_world * (wind_force_newtons * 1.10 * rel_factor))
+	PhysicsEventGate.apply_environment_force(rb, w_world * (wind_force_newtons * 1.10 * rel_factor))

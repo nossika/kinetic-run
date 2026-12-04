@@ -559,13 +559,16 @@ func _on_barrel_detonated(event: PhysicsEventContext, source: ExplosiveBarrel) -
 			chase_camera.add_shake(0.38 * shake_t)
 	if player_ball == null:
 		return
-	var environmental := event.source_kind == "environment"
-	if not environmental and not player_ball.is_respawning:
+	var player_owned: bool = PhysicsEventGate.has_player_owner(event) and event.owner.get_ref() == player_ball
+	if player_owned and not player_ball.is_respawning:
 		var dist := player_ball.global_position.distance_to(origin)
 		if dist <= radius:
 			var falloff := clampf(1.0 - dist / (radius * 1.25), 0.35, 1.0)
 			player_ball.notify_external_boost(ExplosiveBarrel.BALL_BLAST_IMPULSE_PER_KG * player_ball.mass * falloff, origin, PhysicsEventGate.stable_id(source), "barrel")
-	if environmental or not player_ball.is_respawning:
+	if not player_owned or not player_ball.is_respawning:
+		if not player_owned:
+			event = event.copy_context()
+			event.clear_player_ownership()
 		player_ball.effect_queue.enqueue_wave({"kind": "wave", "source_id": "barrel", "source_node": weakref(source),
 			"position": origin, "radius": radius, "impulse_ns": ExplosiveBarrel.BLAST_FORCE, "event_context": event})
 

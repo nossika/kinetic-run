@@ -116,7 +116,9 @@ func _flush_native_impacts() -> void:
 	if _native_impact_tick == Engine.get_physics_frames():
 		for impact in _native_impacts.values():
 			var other := impact.body.get_ref() as RigidBody3D
-			if not is_instance_valid(other) or other.is_queued_for_deletion() or not _qualifies_rigid_impact(other):
+			if not is_instance_valid(other) or other.is_queued_for_deletion():
+				continue
+			if PhysicsEventGate.rigid_impact_speed(self, other, impact.impulse) <= RB_IMPACT_SPEED_THRESHOLD:
 				continue
 			has_impact = true
 			var candidate := PhysicsEventGate.rigid_contact_context(self, other)
@@ -176,9 +178,10 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 	var ball = event.owner.get_ref() if PhysicsEventGate.has_player_owner(event) else null
 	if is_detonated:
 		return
-	if event.source_kind == "environment":
+	if ball == null:
+		event.clear_player_ownership()
 		PhysicsEventGate.record_environment_motion(self)
-	elif ball != null:
+	else:
 		remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
 	is_detonated = true
 	is_dislodged = true

@@ -14,15 +14,24 @@ func run() -> void:
 	await _test_real_jolt_boundary()
 	await _test_environment_collision_ownership()
 	var gate = script.new()
+	var owner := PlayerBall3D.new()
 	var contest := PhysicsEventContext.new()
 	contest.kind = "movable"
-	contest.entity_id = "same-frame-contest"
+	contest.entity_id = "unowned-contact"
 	contest.target_delta_v = 2.0
 	contest.physics_tick = Engine.get_physics_frames()
+	assert_eq(gate.observe_contact(contest).size(), 0, "A direct label without a player root cannot award smash")
+	contest.owner = weakref(owner)
+	contest.entity_id = "owner-without-root"
+	assert_eq(gate.observe_contact(contest).size(), 0, "An owner alone cannot substitute for a player root")
+	contest.entity_id = "same-frame-contest"
+	contest.root_event_id = "fixture:player-contest"
 	gate.mark_environment_displacement(contest.entity_id)
 	assert_eq(gate.observe_contact(contest).size(), 1, "Direct contact wins same-frame environment ordering")
 	gate.begin_level()
 	var ctx := PhysicsEventContext.new()
+	ctx.owner = weakref(owner)
+	ctx.root_event_id = "fixture:player-contact"
 	ctx.set("kind", "movable")
 	ctx.entity_id = "crate:1"
 	ctx.set("target_delta_v", 2.0)
@@ -72,6 +81,7 @@ func run() -> void:
 	ctx.impact_normal = Vector3.RIGHT
 	ctx.entity_id = "rail:3"
 	assert_eq(gate.observe_contact(ctx).size(), 0, "Rescue suppresses reward triggers")
+	owner.free()
 
 func _test_real_jolt_boundary() -> void:
 	var fixture := PhysicsFixture.new()
@@ -290,6 +300,7 @@ func _test_deferred_contact_facts() -> void:
 	var origin := ball.make_event_context()
 	origin.owner = weakref(ball)
 	origin.root_speed = 10.0
+	origin.root_event_id = "fixture:deferred-contact"
 	var observed_tick := Engine.get_physics_frames()
 	ball.effect_queue.begin_step(observed_tick)
 	for i in range(64):
@@ -338,6 +349,7 @@ func _test_derived_target_eligibility() -> void:
 	var origin := ball.make_event_context()
 	origin.owner = weakref(ball)
 	origin.root_speed = 10.0
+	origin.root_event_id = "fixture:derived-eligibility"
 	for detonated in [false, true]:
 		var barrel := TrackEntityFactory.create_explosive_barrel(Vector3(10, 10, 0))
 		root.add_child(barrel)

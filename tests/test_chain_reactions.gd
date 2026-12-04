@@ -25,6 +25,11 @@ func run() -> void:
 	await test_same_step_barrel_relay(false)
 	await test_same_step_barrel_relay(true)
 	await test_direct_player_keeps_barrel_boost()
+	await test_unowned_barrel_only_clears()
+	await test_unsampled_environment_relay_only_clears()
+	await test_passive_ball_relay_only_clears()
+	await test_passive_ball_relay_only_clears(true)
+	await test_opposed_debris_keeps_player_root()
 	await test_environment_barrel_hits_passive_player()
 	await test_environment_barrel_crate_reaches_passive_player(false)
 	await test_environment_barrel_crate_reaches_passive_player(true)
@@ -604,6 +609,171 @@ func test_direct_player_keeps_barrel_boost() -> void:
 	ball.resolve_effects()
 	assert_eq(blasts.size(), 1, "A real direct player collision still detonates the barrel once")
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The direct player collision still boosts exactly once")
+	await _clean_up(world)
+
+
+func test_unowned_barrel_only_clears() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.FORWARD * 3.2)
+	var barrel := _spawn_review_barrel(world, origin)
+	var receipts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	var ctx := PhysicsEventContext.new()
+	assert_eq(ctx.source_kind, "direct", "The default blast label is direct, not player provenance")
+	barrel.detonate(ctx)
+	ball.resolve_effects()
+	assert_true(barrel.is_detonated, "An unowned barrel still clears")
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "An unowned direct label cannot grant a boost")
+	await _clean_up(world)
+
+
+func test_unsampled_environment_relay_only_clears() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3(4.0, 0, -3.2))
+	var barrel := _spawn_review_barrel(world, origin + Vector3.RIGHT * 4.0)
+	var driver := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(driver)
+	driver.global_position = origin
+	driver.gravity_scale = 0.0
+	var relay := RigidBody3D.new()
+	relay.gravity_scale = 0.0
+	relay.mass = 1.0
+	var shape := CollisionShape3D.new()
+	shape.shape = SphereShape3D.new()
+	relay.add_child(shape)
+	world.track_generator._spawn_entity(relay)
+	relay.global_position = origin + Vector3.RIGHT * 2.0
+	var hits: Array[Node] = []
+	var receipts: Array[Dictionary] = []
+	var rewards: Array[PhysicsEventContext] = []
+	barrel.body_entered.connect(func(body): hits.append(body))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	PhysicsEventGate.apply_wave_impulse(driver, environmental, Vector3.RIGHT * 35.0)
+	for frame in range(35):
+		await scene_tree.physics_frame
+		if barrel.is_detonated:
+			break
+	assert_true(hits.has(relay) and barrel.is_detonated, "The unsampled rigid body physically transmits an environmental impact to the barrel")
+	assert_false(relay.has_meta("player_owned_root"), "An ordinary mechanical relay has no player root")
+	ball.resolve_effects()
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "A missing relay provenance cannot give player propulsion")
+	assert_eq(rewards.size(), 0, "The unsampled environmental relay yields no player events")
+	await _clean_up(world)
+
+
+func test_passive_ball_relay_only_clears(use_crate: bool = false) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.RIGHT * 1.6)
+	var first := _spawn_review_barrel(world, origin)
+	var second: RigidBody3D
+	if use_crate:
+		second = TrackEntityFactory.create_crate(Vector3.ZERO)
+		world.track_generator._spawn_entity(second)
+		second.global_position = origin + Vector3.RIGHT * 4.0
+		second.gravity_scale = 0.0
+	else:
+		second = _spawn_review_barrel(world, origin + Vector3.RIGHT * 4.0)
+	first.add_collision_exception_with(second)
+	second.add_collision_exception_with(first)
+	var incoming: Array[PhysicsEventContext] = []
+	var outgoing: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	var rewards: Array[PhysicsEventContext] = []
+	var second_blasts: Array[PhysicsEventContext] = []
+	if second is ExplosiveBarrel:
+		second.barrel_exploded.connect(func(ctx, _body): second_blasts.append(ctx))
+	ball.contact_snapshot.connect(func(ctx):
+		if ctx.source_node != null and ctx.contact_snapshot_valid:
+			if ctx.source_node.get_ref() == first:
+				incoming.append(ctx)
+			elif ctx.source_node.get_ref() == second:
+				outgoing.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	await scene_tree.physics_frame
+	var environmental := PhysicsEventContext.new()
+	environmental.clear_player_ownership()
+	first.apply_burst_push(environmental, Vector3.RIGHT * 38.0)
+	for frame in range(30):
+		await scene_tree.physics_frame
+		ball._flush_pending_contact_events()
+		if not outgoing.is_empty() and (not second is ExplosiveBarrel or second.is_detonated):
+			break
+	assert_gt(incoming.size(), 0, "Jolt samples the first barrel hitting the stationary player")
+	assert_gt(outgoing.size(), 0, "Jolt samples the player transmitting momentum to the %s" % ("crate" if use_crate else "second barrel"))
+	if not incoming.is_empty():
+		assert_approx(incoming[0].pre_velocity.x, 0.0, 0.05, "The player begins at rest")
+		assert_gt(incoming[0].post_velocity.x, 3.0, "The player retains real mechanical impulse")
+	if not outgoing.is_empty():
+		assert_gt(outgoing[0].pre_velocity.x, 3.0, "Passive momentum carries into the second collision")
+		assert_eq(outgoing[0].source_kind, "environment", "Carried passive velocity does not establish a fresh player root")
+	if second is ExplosiveBarrel:
+		assert_true(second.is_detonated, "The second barrel still physically clears")
+	else:
+		assert_true(second.is_dislodged, "The passive ball still mechanically clears the crate")
+		assert_false(second.has_meta("player_owned_root"), "The passive ball cannot claim a crate")
+	assert_eq(rewards.size(), 0, "Passive momentum cannot yield a smash")
+	if not second_blasts.is_empty():
+		assert_false(PhysicsEventGate.has_player_owner(second_blasts[0]), "The outgoing collision must not register the ball as the source")
+	ball.resolve_effects()
+	assert_false(receipts.any(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0), "A passive player relay cannot award a barrel boost")
+	await _clean_up(world)
+
+
+func test_opposed_debris_keeps_player_root() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var origin := Vector3(30, 12, 0)
+	_place_ball(ball, origin + Vector3.FORWARD * 3.2)
+	var barrel := MultiContactBarrelProbe.new()
+	world.track_generator._spawn_entity(barrel)
+	barrel.global_position = origin
+	barrel.gravity_scale = 0.0
+	barrel.max_contacts_reported = 16
+	barrel.physics_material_override.bounce = 0.0
+	var left := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	var right := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	for body in [left, right]:
+		world.track_generator._spawn_entity(body)
+		body.gravity_scale = 0.0
+		body.physics_material_override.bounce = 0.0
+	left.global_position = origin + Vector3.LEFT * 1.35
+	right.global_position = origin + Vector3.RIGHT * 1.35
+	barrel.debris = left
+	barrel.side = right
+	var blasts: Array[PhysicsEventContext] = []
+	var receipts: Array[Dictionary] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	await scene_tree.physics_frame
+	var root := ball.make_event_context()
+	root.root_event_id = "fixture:opposed-debris"
+	ball.claim_entity_motion(left, root)
+	left.linear_velocity = Vector3.RIGHT * 15.0
+	right.linear_velocity = Vector3.LEFT * 15.0
+	for frame in range(6):
+		await scene_tree.physics_frame
+		if barrel.debris_tick >= 0:
+			break
+	await scene_tree.physics_frame
+	assert_gt(barrel.debris_tick, -1, "The rooted fragment actually hits the barrel")
+	assert_gt(float(barrel.side_impulses.get(barrel.debris_tick, 0.0)), 1.0, "The opposite body's impulse occurs in the same step")
+	assert_eq(blasts.size(), 1, "Opposed impulses still trigger one barrel blast")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].root_event_id, root.root_event_id, "A counter-impulse cannot erase the incoming player's contact root")
+	ball.resolve_effects()
+	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "The explicit incoming root still earns one boost")
 	await _clean_up(world)
 
 
