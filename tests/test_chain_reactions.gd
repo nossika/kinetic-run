@@ -42,6 +42,9 @@ func run() -> void:
 	await test_platform_exit_provenance(true)
 	await test_platform_exit_provenance(false)
 	await test_platform_exit_provenance(false, true)
+	await test_corner_exit_provenance(true)
+	await test_corner_exit_provenance(false)
+	await test_corner_crossing_samples()
 	await test_passive_approach_components()
 	await test_monster_wave_speed_clip()
 	await test_landing_provenance(true)
@@ -1130,6 +1133,85 @@ func test_platform_exit_provenance(passive: bool, exit_at_end: bool = false) -> 
 	for source in ["air_ignition", "barrel"]:
 		assert_eq(receipts.filter(func(receipt): return receipt.source_id == source and receipt.applied_delta_v > 0.0).size(),
 			0 if passive else 1, "Only active platform departure receives %s" % source)
+	await _clean_up(world)
+
+
+func test_corner_exit_provenance(passive_first: bool) -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.track_reference = null
+	ball.safe_flight_provider = func(): return true
+	ball.synergy_bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
+	var at := Vector3(30, 24, 0)
+	_static_box(world, at - Vector3.UP * 0.25, Vector3(2, 0.5, 2))
+	var start := Vector3(0.98, 0.0, -0.91) if passive_first else Vector3(0.91, 0.0, -0.98)
+	var passive_speed := 12.0 if passive_first else 28.0
+	var active_speed := 28.0 if passive_first else 12.0
+	_place_ball(ball, at + start + Vector3.UP * (ball.current_radius + 0.02))
+	ball.physics_material_override.friction = 0.0
+	ball.physics_material_override.bounce = 0.0
+	var receipts: Array[Dictionary] = []
+	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+	assert_false(ball.is_airborne(), "The ball starts on Jolt support just inside the corner")
+	assert_true(ball._solver_support != null, "Jolt reports the initial support shape")
+	ball.linear_velocity = Vector3.FORWARD * active_speed
+	var gust := WindZone.new()
+	gust.wind_force_newtons = passive_speed * ball.mass * 60.0 / pow(ball.current_radius / StatSheet.BASE_RADIUS, 1.5)
+	gust._apply_wind_to_ball(ball, Vector3.RIGHT, 1.0 / 60.0)
+	gust.free()
+	var supported_position := ball.global_position
+	for _frame in range(9):
+		await scene_tree.physics_frame
+		if ball._solver_support == null:
+			break
+	assert_true(ball._solver_support == null, "Jolt confirms the ball has lost its support")
+	var before := supported_position - at
+	var after := ball.global_position - at
+	assert_gt(after.x, 1.0, "The side edge is crossed before the unsupported sample")
+	assert_lt(after.z, -1.0, "The end edge is also crossed before the unsupported sample")
+	var side_time := (1.0 - before.x) / (after.x - before.x)
+	var end_time := (-1.0 - before.z) / (after.z - before.z)
+	assert_eq(side_time < end_time, passive_first, "The first crossing is set by the incoming trajectory")
+	assert_eq(after.x - 1.0 > -1.0 - after.z, not passive_first, "The edge with the larger final overshoot is the later crossing")
+	for _frame in range(75):
+		await scene_tree.physics_frame
+		if ball.event_gate.air_time > BalanceConfig.AIR_IGNITION_DELAY + 0.05:
+			break
+	assert_gt(ball.event_gate.air_time, BalanceConfig.AIR_IGNITION_DELAY, "The actual flight exceeds the ignition threshold")
+	var barrel := _spawn_review_barrel(world, ball.global_position + Vector3.DOWN * 2.1 + ball.linear_velocity.slide(Vector3.UP) * 0.06)
+	var blasts: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
+	for _frame in range(12):
+		await scene_tree.physics_frame
+		if not blasts.is_empty():
+			break
+	assert_eq(blasts.size(), 1, "The ball falling from the corner still physically clears the barrel")
+	if not blasts.is_empty():
+		assert_eq(PhysicsEventGate.has_player_owner(blasts[0]), not passive_first, "The first crossed edge determines player ownership")
+	for source in ["air_ignition", "barrel"]:
+		assert_eq(receipts.filter(func(receipt): return receipt.source_id == source and receipt.applied_delta_v > 0.0).size(),
+			0 if passive_first else 1, "The first crossed edge determines %s eligibility" % source)
+	await _clean_up(world)
+
+
+func test_corner_crossing_samples() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	var deck := _static_box(world, Vector3(30, 24, 0), Vector3(2, 0.5, 2))
+	deck.rotation.y = PI / 5.0
+	var shape := deck.get_child(0) as CollisionShape3D
+	var before := shape.to_global(Vector3(0.9, 0.5, -0.8))
+	var after := shape.to_global(Vector3(1.1, 0.5, -1.2))
+	var diagonal := (shape.global_basis.x - shape.global_basis.z).normalized()
+	var actual := ball._support_exit_axis(shape, before, after, Vector3.UP, Vector3.ZERO)
+	assert_true(actual.is_equal_approx(diagonal), "Simultaneous crossings use the corner bisector even with unequal overshoot")
+	var farther := shape.to_global(Vector3(1.15, 0.5, -1.5))
+	assert_true(ball._support_exit_axis(shape, after, farther, Vector3.UP, actual).is_equal_approx(diagonal),
+		"An edge recorded while support lingers is preserved on the next sample")
+	assert_eq(ball._support_exit_axis(shape, after, before, Vector3.UP, actual), Vector3.ZERO,
+		"Returning inside the footprint clears the earlier crossing")
 	await _clean_up(world)
 
 
