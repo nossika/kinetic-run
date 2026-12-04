@@ -6,6 +6,7 @@ const MONSTER_ID := "fixture:burst"
 
 func run() -> void:
 	test_fuse_consumes_once()
+	await test_fuse_arms_on_common_physics_clock()
 	await test_contact_and_timeout_detonate_once()
 	await test_floor_rail_player_do_not_detonate()
 	await test_original_contact_does_not_spend_fuse()
@@ -40,6 +41,7 @@ func run() -> void:
 	await test_bumper_provenance(false)
 	await test_platform_exit_provenance(true)
 	await test_platform_exit_provenance(false)
+	await test_platform_exit_provenance(false, true)
 	await test_passive_approach_components()
 	await test_monster_wave_speed_clip()
 	await test_landing_provenance(true)
@@ -92,6 +94,58 @@ func test_fuse_consumes_once() -> void:
 	assert_true(fuse.try_detonate(), "One of contact or timeout can consume eligibility")
 	assert_false(fuse.try_detonate(), "The other cause cannot consume it again")
 	assert_false(fuse.arm(ctx, FUSE_DELAY), "A spent fuse cannot be rearmed")
+
+
+func test_fuse_arms_on_common_physics_clock() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var direct := _spawn_burst(world, Vector3(30, 12, 0), "fixture:clock-player")
+	var environmental := _spawn_burst(world, Vector3(50, 12, 0), "fixture:clock-environment")
+	_place_ball(ball, direct.global_position + Vector3.LEFT * 1.65)
+	var ram := ContactProbe.new()
+	ram.target_body = environmental
+	world.track_generator._spawn_entity(ram)
+	ram.global_position = environmental.global_position + Vector3.LEFT * 1.65
+	ram.gravity_scale = 0.0
+	ram.mass = 10.0
+	var detonations: Dictionary = {}
+	var controller := world.track_generator.chain_reaction_controller
+	controller.detonated.connect(func(ctx, source): detonations[source] = ctx)
+	await scene_tree.physics_frame
+	ball.linear_velocity = Vector3.RIGHT * 18.0
+	ram.linear_velocity = Vector3.RIGHT * 18.0
+	var armed_frame := -1
+	for _frame in range(10):
+		await scene_tree.physics_frame
+		# Match GameWorld: flush the player's contacts, then advance before the monster callbacks.
+		ball._flush_pending_contact_events()
+		if direct.is_dislodged and armed_frame < 0:
+			armed_frame = Engine.get_physics_frames()
+			assert_eq(ram.contact_tick, armed_frame, "Jolt samples both knockdowns on the same step")
+			assert_false(environmental.is_dislodged, "The environment confirmation runs after the world clock")
+		controller.advance(1.0 / 60.0)
+		if armed_frame >= 0:
+			break
+	assert_gt(armed_frame, -1, "The player knockdown physically arms its fuse")
+	await scene_tree.physics_frame
+	assert_true(environmental.is_dislodged, "The same-step environmental contact also arms a fuse")
+	assert_true(PhysicsEventGate.has_player_owner(direct.fuse.copy_origin()), "The direct fixture really uses the player path")
+	assert_false(PhysicsEventGate.has_player_owner(environmental.fuse.copy_origin()), "The ram fixture really uses the environment path")
+	ram.queue_free()
+	direct.gravity_scale = 0.0
+	environmental.gravity_scale = 0.0
+	var steps := roundi(FUSE_DELAY * 60.0)
+	for step in range(1, steps + 1):
+		controller.advance(1.0 / 60.0)
+		if step < steps:
+			assert_eq(detonations.size(), 0, "Neither fuse may expire before the full interval (step %d)" % step)
+			await scene_tree.physics_frame
+	assert_eq(detonations.size(), 2, "Both fuses expire on the same physics step")
+	for source in [direct, environmental]:
+		if detonations.has(source):
+			assert_eq(detonations[source].physics_tick, armed_frame + steps, "Timeout timing is independent of callback order")
+	await _clean_up(world)
 
 
 func test_contact_and_timeout_detonate_once() -> void:
@@ -246,6 +300,7 @@ func test_environment_chain_has_no_player_reward() -> void:
 	_advance(world, FUSE_DELAY)
 	assert_eq(blasts.size(), 1, "An environmental knockdown still explodes")
 	assert_true(follower.is_dislodged, "An environmental blast physically knocks down another burst monster")
+	await scene_tree.physics_frame
 	_advance(world, FUSE_DELAY)
 	assert_eq(blasts.size(), 2, "The second monster can independently detonate naturally")
 	for ctx in blasts:
@@ -552,6 +607,7 @@ func test_same_step_barrel_relay(reverse_insertion: bool) -> void:
 	var origin := Vector3(30, 12, 0)
 	_place_ball(ball, origin + Vector3(3.0, 0, -3.2))
 	var monster := _spawn_burst(world, origin)
+	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms an ownerless natural burst")
 	await scene_tree.physics_frame
 	var first := NativeBarrelProbe.new()
 	var second := NativeBarrelProbe.new()
@@ -589,7 +645,6 @@ func test_same_step_barrel_relay(reverse_insertion: bool) -> void:
 	# Snapshot only the first barrel as a wave target: the crate and second barrel must use contact.
 	world.track_generator.active_entities.erase(relay)
 	world.track_generator.active_entities.erase(second)
-	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms an ownerless natural burst")
 	_advance(world, FUSE_DELAY)
 	second.linear_velocity = Vector3.LEFT * 3.6
 	await scene_tree.physics_frame
@@ -1020,14 +1075,15 @@ func test_bumper_provenance(passive: bool) -> void:
 	await _clean_up(world)
 
 
-func test_platform_exit_provenance(passive: bool) -> void:
+func test_platform_exit_provenance(passive: bool, exit_at_end: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	ball.track_reference = null
 	ball.safe_flight_provider = func(): return true
 	ball.synergy_bus.apply_upgrade(UpgradeCatalog.new().get_upgrade("air_ignition"))
 	var at := Vector3(30, 24, 0)
-	_static_box(world, at - Vector3.UP * 0.25, Vector3(2, 0.5, 6))
+	var size := Vector3(14, 0.5, 2) if exit_at_end else Vector3(2, 0.5, 14)
+	_static_box(world, at - Vector3.UP * 0.25, size)
 	_place_ball(ball, at + Vector3.UP * (ball.current_radius + 0.02))
 	ball.physics_material_override.bounce = 0.0
 	var receipts: Array[Dictionary] = []
@@ -1035,18 +1091,30 @@ func test_platform_exit_provenance(passive: bool) -> void:
 	for _frame in range(12):
 		await scene_tree.physics_frame
 	assert_false(ball.is_airborne(), "The ball begins supported on the high platform")
-	if passive:
+	var forward := Vector3.FORWARD * 12.0
+	if passive or exit_at_end:
+		ball.linear_velocity = forward
 		var gust := WindZone.new()
-		gust.wind_force_newtons = 8.0 * ball.mass * 60.0 / pow(ball.current_radius / StatSheet.BASE_RADIUS, 1.5)
+		var wind_speed := 4.0 if exit_at_end else 8.0
+		gust.wind_force_newtons = wind_speed * ball.mass * 60.0 / pow(ball.current_radius / StatSheet.BASE_RADIUS, 1.5)
 		gust._apply_wind_to_ball(ball, Vector3.RIGHT, 1.0 / 60.0)
 		gust.free()
 	else:
-		ball.linear_velocity = Vector3.RIGHT * 8.0
+		ball.linear_velocity = forward + Vector3.RIGHT * 8.0
+	for _frame in range(30):
+		await scene_tree.physics_frame
+		if ball.is_airborne():
+			break
+	var exit_offset := ball.global_position - at
+	var exit_axis := Vector3.FORWARD if exit_at_end else Vector3.RIGHT
+	assert_gt(exit_offset.dot(exit_axis), 1.0, "The ball crosses the intended edge")
+	assert_lt(exit_offset.slide(exit_axis).slide(Vector3.UP).length(), 6.0, "The other edge is still well ahead")
+	assert_gt(-ball.linear_velocity.z, absf(ball.linear_velocity.x), "The player is still rolling faster forward than sideways")
 	for _frame in range(70):
 		await scene_tree.physics_frame
 		if ball.event_gate.air_time > BalanceConfig.AIR_IGNITION_DELAY + 0.05:
 			break
-	assert_gt(ball.global_position.x - at.x, 2.0, "The ball physically leaves the deck laterally")
+	assert_gt((ball.global_position - at).dot(exit_axis), 2.0, "The ball physically moves beyond the deck edge")
 	assert_lt(ball.global_position.y, at.y - 2.0, "The ball falls after leaving the deck")
 	assert_gt(ball.event_gate.air_time, BalanceConfig.AIR_IGNITION_DELAY, "The airborne interval exceeds the ignition threshold")
 	var barrel := _spawn_review_barrel(world, ball.global_position + Vector3.DOWN * 2.1 + ball.linear_velocity.slide(Vector3.UP) * 0.06)
@@ -1990,13 +2058,14 @@ func test_queued_burst_cancels_when_recycled() -> void:
 	ball.effect_queue.wave_processed.connect(func(ctx):
 		if ctx.kind == PhysicsEventContext.CHAIN_BURST:
 			bursts.append(ctx))
+	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms the source")
+	await scene_tree.physics_frame
 	var queue := ball.effect_queue
 	queue.begin_step(Engine.get_physics_frames())
 	for index in range(64):
 		queue.enqueue_wave({"position": Vector3.ZERO})
 	var no_targets: Array[Node3D] = []
 	queue.process_waves(no_targets, ball.event_gate)
-	assert_true(monster.on_ball_physical_impact(3.0), "Fixture arms the source")
 	track.chain_reaction_controller.advance(FUSE_DELAY)
 	assert_eq(queue.pending_count(), 1, "The budget carries the committed blast into the next step")
 	track.update_window(track.total_length + 100.0, track.total_length + 100.0)

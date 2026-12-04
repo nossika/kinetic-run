@@ -30,6 +30,7 @@ func observe_contact(body: RigidBody3D, other: Node, contact_world: Vector3, tic
 
 
 func advance(delta: float) -> void:
+	var physics_frame := Engine.get_physics_frames()
 	for id in _armed.keys():
 		var reference: WeakRef = _armed.get(id)
 		var body := reference.get_ref() as ChainMonster if reference != null else null
@@ -39,9 +40,10 @@ func advance(delta: float) -> void:
 		var contact: Dictionary = _contacts.get(id, {})
 		if not contact.is_empty():
 			_detonate(body, contact.position, contact.tick)
-		elif body.fuse.advance(delta):
+		# The arming callback may run before or after the world updates its clock.
+		elif physics_frame > body.fuse.armed_at_physics_frame() and body.fuse.advance(delta):
 			var position := body.global_position if body.is_inside_tree() else body.position
-			_detonate(body, position, Engine.get_physics_frames())
+			_detonate(body, position, physics_frame)
 
 
 func reset_level() -> void:

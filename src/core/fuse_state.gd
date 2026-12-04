@@ -4,6 +4,7 @@ extends RefCounted
 var _context: PhysicsEventContext
 var _remaining_s := 0.0
 var _spent := false
+var _armed_at_physics_frame := -1
 
 
 func arm(ctx: PhysicsEventContext, delay_s: float) -> bool:
@@ -11,6 +12,7 @@ func arm(ctx: PhysicsEventContext, delay_s: float) -> bool:
 		return false
 	_context = ctx.copy_context()
 	_remaining_s = maxf(0.0, delay_s)
+	_armed_at_physics_frame = Engine.get_physics_frames()
 	return true
 
 
@@ -30,6 +32,10 @@ func try_detonate() -> bool:
 
 func armed_tick() -> int:
 	return _context.physics_tick if _context != null else -1
+
+
+func armed_at_physics_frame() -> int:
+	return _armed_at_physics_frame
 
 
 func copy_origin() -> PhysicsEventContext:

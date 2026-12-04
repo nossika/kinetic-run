@@ -52,7 +52,8 @@ var _saved_velocity_pre_step: Vector3 = Vector3.ZERO
 var _passive_velocity := Vector3.ZERO
 var _pending_passive_force_dv := Vector3.ZERO
 var _passive_flight := false
-var _had_solver_support := false
+var _solver_support: WeakRef
+var _solver_support_shape := -1
 var _rigid_contact_velocities: Dictionary = {}
 var _pending_contact_events: Array[Dictionary] = []
 var _last_step_physics_frame: int = -1
@@ -464,7 +465,8 @@ func reset_for_track(start_pos: Vector3) -> void:
 	_passive_velocity = Vector3.ZERO
 	_pending_passive_force_dv = Vector3.ZERO
 	_passive_flight = false
-	_had_solver_support = false
+	_solver_support = null
+	_solver_support_shape = -1
 	_rigid_contact_velocities.clear()
 	_last_step_physics_frame = -1
 	_paused_freeze = false
@@ -515,12 +517,15 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var contact_count := state.get_contact_count()
 	var previous_contact_velocities := _rigid_contact_velocities
 	_rigid_contact_velocities = {}
-	var had_support := _had_solver_support
-	_had_solver_support = false
+	var last_support := _solver_support
+	var last_support_shape := _solver_support_shape
+	_solver_support = null
+	_solver_support_shape = -1
 	if contact_count == 0:
 		_passive_velocity = _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, state.linear_velocity)
 		_pending_passive_force_dv = Vector3.ZERO
-		_observe_passive_takeoff(_passive_velocity, state.linear_velocity, track_up, had_support)
+		var exit_axis := _support_exit_axis(last_support, last_support_shape, state.transform.origin, track_up, _passive_velocity)
+		_observe_passive_takeoff(_passive_velocity, state.linear_velocity, track_up, exit_axis)
 		return
 
 	var ball_origin := state.transform.origin
@@ -542,8 +547,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			c_norm = -c_norm
 		elif imp.length_squared() > 0.0001 and c_norm.dot(imp) < 0.0:
 			c_norm = -c_norm
-		if col_node is StaticBody3D and _contact_kind(col_node).is_empty() and c_norm.dot(track_up) >= 0.62:
-			_had_solver_support = true
+		if _solver_support == null and col_node is StaticBody3D and _contact_kind(col_node).is_empty() and c_norm.dot(track_up) >= 0.62:
+			_solver_support = weakref(col_node)
+			_solver_support_shape = state.get_contact_collider_shape(i)
 
 		var cid := col_node.get_instance_id()
 		if not by_collider.has(cid):
@@ -568,8 +574,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Keep externally supplied momentum separate from the ball's own approach.
 	var passive_pre := _limit_passive_velocity(_passive_velocity + _pending_passive_force_dv, v_pre)
 	_pending_passive_force_dv = Vector3.ZERO
-	if had_support and not _had_solver_support:
-		_observe_passive_takeoff(passive_pre, v_pre, track_up, true)
+	var exit_axis := Vector3.ZERO
+	if last_support != null and _solver_support == null:
+		exit_axis = _support_exit_axis(last_support, last_support_shape, ball_origin, track_up, passive_pre)
+		_observe_passive_takeoff(passive_pre, v_pre, track_up, exit_axis)
 	if _passive_flight:
 		# Gravity during an ownerless flight does not create active momentum.
 		passive_pre = v_pre
@@ -672,18 +680,35 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_passive_velocity = _limit_passive_velocity(passive_pre + passive_dv, v_post)
 	if supported_impact and v_post.dot(track_up) <= 0.05:
 		_passive_flight = false
-	_observe_passive_takeoff(_passive_velocity, v_post, track_up, had_support and not _had_solver_support)
+	_observe_passive_takeoff(_passive_velocity, v_post, track_up, exit_axis)
 
 
-func _observe_passive_takeoff(passive: Vector3, velocity: Vector3, up: Vector3, left_support: bool) -> void:
+func _support_exit_axis(support: WeakRef, shape_index: int, center: Vector3, up: Vector3, passive: Vector3) -> Vector3:
+	if support == null:
+		return Vector3.ZERO
+	var body := support.get_ref() as StaticBody3D
+	if is_instance_valid(body) and not body.is_queued_for_deletion():
+		var owner_id := body.shape_find_owner(shape_index)
+		var shape := body.shape_owner_get_owner(owner_id) as CollisionShape3D
+		if is_instance_valid(shape) and shape.shape is BoxShape3D:
+			var local := shape.to_local(center)
+			var half: Vector3 = shape.shape.size * 0.5
+			# Select the closest side of the previous support, including rotated decks.
+			var x_gap := (half.x - absf(local.x)) * shape.global_basis.x.length()
+			var z_gap := (half.z - absf(local.z)) * shape.global_basis.z.length()
+			var outward := shape.global_basis.x * signf(local.x) if x_gap < z_gap else shape.global_basis.z * signf(local.z)
+			return outward.slide(up).normalized()
+	return passive.slide(up).normalized()
+
+
+func _observe_passive_takeoff(passive: Vector3, velocity: Vector3, up: Vector3, exit_axis: Vector3) -> void:
 	var active := velocity - passive
 	var passive_up := passive.dot(up)
 	# Keep the launch source through the apex, where the vertical velocity reverses.
 	if passive_up >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_up >= active.dot(up):
 		_passive_flight = true
-	var lateral := passive.slide(up)
-	if left_support and lateral.length() >= PhysicsEventGate.MIN_INCOMING_SPEED \
-		and lateral.length() >= active.slide(up).length():
+	var passive_exit := passive.dot(exit_axis)
+	if passive_exit >= PhysicsEventGate.MIN_INCOMING_SPEED and passive_exit >= active.dot(exit_axis):
 		_passive_flight = true
 
 
@@ -903,7 +928,8 @@ func step_ball(delta: float, thrust_axis: float, lateral_accel: float = 0.0) -> 
 		_passive_velocity = Vector3.ZERO
 		_pending_passive_force_dv = Vector3.ZERO
 		_passive_flight = false
-		_had_solver_support = false
+		_solver_support = null
+		_solver_support_shape = -1
 		_rigid_contact_velocities.clear()
 		cancel_pending_effects("rescue")
 		event_gate.reset_after_rescue()
