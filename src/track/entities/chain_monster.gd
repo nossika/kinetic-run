@@ -4,6 +4,9 @@ extends RigidBody3D
 const PATROL_SPEED := 2.6
 const MIN_SEEDED_PATROL_HALF_RANGE := 1.0
 const MAX_SEEDED_PATROL_HALF_RANGE := 2.5
+const TRAIL_LIFETIME_S := 1.5
+const TRAIL_SPACING_M := 1.15
+const MAX_TRAIL_ZONES := 4
 
 var variant := "burst"
 var patrol_origin := Vector3.ZERO
@@ -30,6 +33,8 @@ var _environment_hit_source: WeakRef
 var _environment_impulse := Vector3.ZERO
 var _field_velocity := Vector3.ZERO
 var _queued_shockwave_dv := 0.0
+var _last_trail_offset := 0.0
+var _trail_zones: Array[WeakRef] = []
 
 
 func configure(spec: Dictionary) -> void:
@@ -189,6 +194,25 @@ func _step_patrol(delta: float) -> void:
 	position = patrol_origin + patrol_axis * _patrol_offset
 	linear_velocity = _field_velocity
 	angular_velocity = Vector3.ZERO
+	if variant == "burst" and absf(_patrol_offset - _last_trail_offset) >= TRAIL_SPACING_M:
+		_lay_slime()
+
+
+func _lay_slime() -> void:
+	_trail_zones = _trail_zones.filter(func(reference): return reference.get_ref() != null)
+	if _trail_zones.size() >= MAX_TRAIL_ZONES:
+		return
+	var track := get_parent() as Node3D
+	if track == null:
+		return
+	_last_trail_offset = _patrol_offset
+	var patch := TrackEntityFactory.create_slime_zone(Vector3.ZERO, Vector2(1.3, 1.45))
+	patch.lifetime_s = TRAIL_LIFETIME_S
+	# Keep the patch stationary while its parent patrols; parent retirement still removes it.
+	patch.top_level = true
+	add_child(patch)
+	patch.global_transform = Transform3D(track.global_basis.orthonormalized(), global_position - _track_up() * 0.60)
+	_trail_zones.append(weakref(patch))
 
 
 func on_ball_physical_impact(impulse_mag: float) -> bool:

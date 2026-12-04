@@ -38,6 +38,20 @@ func record_event(event_name: String, source_id: String) -> void:
 		events.pop_front()
 
 
+func record_chain_target(entity_id: String) -> void:
+	if not _finished and not current.is_empty() and not entity_id.is_empty():
+		var targets: Dictionary = current.get_or_add("chain_targets", {})
+		targets[entity_id] = true
+
+
+func chain_target_ids() -> Array[String]:
+	var ids: Array[String] = []
+	var targets: Dictionary = current.get("chain_targets", {})
+	ids.assign(targets.keys())
+	ids.sort()
+	return ids
+
+
 func record_receipt(receipt: Dictionary) -> void:
 	if _finished or current.is_empty():
 		return

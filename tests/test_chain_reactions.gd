@@ -5,6 +5,9 @@ const MONSTER_ID := "fixture:burst"
 
 
 func run() -> void:
+	await test_encounter_fixture_restarts_initial_state()
+	await test_temporary_slime_removal_releases_slowdown()
+	await test_patrol_slime_is_bounded_and_stops_on_knockdown()
 	test_fuse_consumes_once()
 	await test_fuse_arms_on_common_physics_clock()
 	await test_contact_and_timeout_detonate_once()
@@ -2780,6 +2783,84 @@ func test_race_clock_and_next_level() -> void:
 	for frame in range(45):
 		await scene_tree.physics_frame
 	assert_eq(blasts.size(), 1, "Changing levels does not carry over an old fuse")
+	await _clean_up(world)
+
+
+func test_encounter_fixture_restarts_initial_state() -> void:
+	var script_path := "res://tests/fixtures/chain_run_fixture.gd"
+	assert_true(ResourceLoader.exists(script_path), "The fixed encounter fixture can be loaded")
+	if not ResourceLoader.exists(script_path):
+		return
+	var fixture: Node3D = load(script_path).new()
+	scene_tree.root.add_child(fixture)
+	var cards: Array[String] = []
+	fixture.setup_case("encounter_hit", 1001, "sphere", cards, 12.0)
+	fixture.set_physics_process(false)
+	var first_layout: Dictionary = fixture.initial_layout()
+	var first_result: Dictionary = fixture.sample_result()
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	fixture.setup_case("encounter_hit", 1001, "sphere", cards, 12.0)
+	assert_eq(fixture.initial_layout(), first_layout, "Restart restores the layout and patrol initial state")
+	assert_eq(fixture.sample_result(), first_result, "Restart clears measurement state")
+	fixture.setup_case("encounter_bypass", 1001, "sphere", cards, 12.0)
+	assert_eq(fixture.initial_layout(), first_layout, "Hit and bypass start with the same layout and measurement gate")
+	fixture.queue_free()
+	await scene_tree.process_frame
+
+
+func test_temporary_slime_removal_releases_slowdown() -> void:
+	var root := Node3D.new()
+	scene_tree.root.add_child(root)
+	var ball := PlayerBall3D.new()
+	root.add_child(ball)
+	ball.gravity_scale = 0.0
+	ball.set_physics_process(false)
+	var temporary := TrackEntityFactory.create_slime_zone(Vector3.ZERO)
+	var persistent := TrackEntityFactory.create_slime_zone(Vector3.ZERO)
+	if temporary.has_method("advance_lifetime"):
+		temporary.set("lifetime_s", 1.5)
+	root.add_child(temporary)
+	root.add_child(persistent)
+	for _frame in range(4):
+		await scene_tree.physics_frame
+	var can_expire := temporary.has_method("advance_lifetime")
+	assert_true(can_expire, "Slime has a temporary lifetime API")
+	assert_eq(ball._slime_zone_count, 2, "Two actual overlapping Jolt areas register independently")
+	if can_expire:
+		temporary.call("advance_lifetime", 1.5)
+		persistent.call("advance_lifetime", 15.0)
+	assert_eq(ball._slime_zone_count, 1, "Expiry releases only its own overlap immediately")
+	assert_false(persistent.is_queued_for_deletion(), "Static slime does not expire")
+	persistent.free()
+	assert_eq(ball._slime_zone_count, 0, "Recycling the last area while occupied releases the remaining slowdown")
+	root.queue_free()
+	await scene_tree.process_frame
+
+
+func test_patrol_slime_is_bounded_and_stops_on_knockdown() -> void:
+	var world := _make_world()
+	var monster := _spawn_burst(world, Vector3(30, 12, 0), "fixture:trail",
+		{"patrol_half_range": 2.5, "initial_direction": 1.0})
+	var peak := 0
+	var first_patch: WeakRef
+	var first_position := Vector3.ZERO
+	for _frame in range(75):
+		await scene_tree.physics_frame
+		var patches := monster.get_children().filter(func(child): return child is SlimeZone)
+		peak = maxi(peak, patches.size())
+		if first_patch == null and not patches.is_empty():
+			first_patch = weakref(patches[0])
+			first_position = patches[0].global_position
+	assert_gt(peak, 0, "Patrol distance samples produce temporary slime")
+	assert_true(peak <= ChainMonster.MAX_TRAIL_ZONES, "A patrolling monster respects its live patch cap")
+	if first_patch != null and first_patch.get_ref() != null:
+		assert_eq(first_patch.get_ref().global_position, first_position, "A laid patch stays in place during patrol")
+	assert_true(monster.on_ball_physical_impact(3.0), "The monster leaves patrol")
+	for _frame in range(100):
+		await scene_tree.physics_frame
+	assert_eq(monster.get_children().filter(func(child): return child is SlimeZone).size(), 0,
+		"Existing patches expire without being replenished by a knocked-down monster")
 	await _clean_up(world)
 
 
