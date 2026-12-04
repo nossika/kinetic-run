@@ -15,10 +15,12 @@ func run() -> void:
 	await test_burst_barrel_ownership(false, true)
 	await test_burst_barrel_ownership(false, false, true)
 	await test_wind_knockdown_hits_barrel()
+	await test_same_step_environment_knockdown_hits_barrel()
 	await test_same_step_barrel_relay(false)
 	await test_same_step_barrel_relay(true)
 	await test_direct_player_keeps_barrel_boost()
 	await test_player_owned_debris_keeps_barrel_boost()
+	await test_player_owned_debris_keeps_barrel_boost(true)
 	await test_burst_clears_during_rescue()
 	await test_queued_burst_cancels_when_recycled()
 	await test_pause_retry_and_stream_recycle()
@@ -316,7 +318,7 @@ func test_burst_barrel_ownership(second_is_barrel: bool = false, stale_crate_own
 	await _clean_up(world)
 
 
-func test_player_owned_debris_keeps_barrel_boost() -> void:
+func test_player_owned_debris_keeps_barrel_boost(after_environment_push: bool = false) -> void:
 	var world := _make_world()
 	var ball := world.player_ball
 	ball.set_physics_process(false)
@@ -334,6 +336,11 @@ func test_player_owned_debris_keeps_barrel_boost() -> void:
 	barrel.barrel_exploded.connect(func(ctx, _body): blasts.append(ctx))
 	ball.effect_receipt.connect(func(receipt): receipts.append(receipt))
 	await scene_tree.physics_frame
+	if after_environment_push:
+		var environmental := PhysicsEventContext.new()
+		environmental.clear_player_ownership()
+		barrel.apply_burst_push(environmental, Vector3.RIGHT * 0.25)
+		assert_true(PhysicsEventGate.has_environment_motion(barrel), "A light environment wave leaves an active barrel marker")
 	var origin := ball.make_event_context()
 	origin.root_event_id = "fixture:owned-debris"
 	ball.claim_entity_motion(debris, origin)
@@ -347,6 +354,49 @@ func test_player_owned_debris_keeps_barrel_boost() -> void:
 		assert_eq(blasts[0].root_event_id, origin.root_event_id, "The barrel retains the player's root")
 	ball.resolve_effects()
 	assert_eq(receipts.filter(func(receipt): return receipt.source_id == "barrel" and receipt.applied_delta_v > 0.0).size(), 1, "Player-owned barrel blast still boosts exactly once")
+	await _clean_up(world)
+
+
+func test_same_step_environment_knockdown_hits_barrel() -> void:
+	var world := _make_world()
+	var ball := world.player_ball
+	ball.set_physics_process(false)
+	var center := Vector3(30, 12, 0)
+	_place_ball(ball, center + Vector3(1.0, 0, -3.2))
+	var barrel := _spawn_review_barrel(world, center + Vector3.RIGHT * 1.15)
+	var ram := TrackEntityFactory.create_crate(Vector3.ZERO, "medium")
+	world.track_generator._spawn_entity(ram)
+	ram.global_position = center + Vector3.LEFT * 1.23
+	ram.gravity_scale = 0.0
+	ram.mass = 8.0
+	var monster := KnockdownProbe.new()
+	world.track_generator._spawn_entity(monster)
+	monster.global_position = center
+	monster.configure({"patrol_origin": monster.position})
+	monster.ram = ram
+	monster.barrel = barrel
+	var blasts: Array[PhysicsEventContext] = []
+	var armed_at_blast: Array[bool] = []
+	var rewards: Array[PhysicsEventContext] = []
+	barrel.barrel_exploded.connect(func(ctx, _body):
+		blasts.append(ctx)
+		armed_at_blast.append(monster.is_dislodged))
+	ball.normalized_event.connect(func(ctx): rewards.append(ctx))
+	await scene_tree.physics_frame
+	ram.apply_central_impulse(Vector3.RIGHT * 100.0)
+	barrel.linear_velocity = Vector3.LEFT * 3.6
+	await scene_tree.physics_frame
+	await scene_tree.physics_frame
+	assert_true(monster.is_dislodged, "The unowned ram genuinely knocks down the monster")
+	assert_gt(monster.ram_tick, -1, "Jolt reports the initial knockdown impulse")
+	assert_eq(monster.barrel_tick, monster.ram_tick, "The knockdown and barrel receive impulse in the same step")
+	assert_eq(armed_at_blast, [false], "The barrel settles before the monster's knockdown callback")
+	if not blasts.is_empty():
+		assert_eq(blasts[0].physics_tick, monster.ram_tick, "The barrel settles in the original step")
+		assert_true(blasts[0].owner == null and blasts[0].source_kind == "environment", "A new same-step knockdown already conveys its environment origin")
+	ball.resolve_effects()
+	assert_eq(rewards.size(), 0, "Same-step knockdown gives no player reward")
+	assert_approx(ball.linear_velocity.dot(-ball.get_track_basis().z), 0.0, 0.01, "Same-step knockdown gives no forward boost")
 	await _clean_up(world)
 
 
@@ -774,3 +824,21 @@ class NativeBarrelProbe extends ExplosiveBarrel:
 				if not solver_order.has(label):
 					solver_order.append(label)
 				break
+
+
+class KnockdownProbe extends ChainMonster:
+	var ram: RigidBody3D
+	var barrel: RigidBody3D
+	var ram_tick := -1
+	var barrel_tick := -1
+
+	func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+		super._integrate_forces(state)
+		for i in range(state.get_contact_count()):
+			if state.get_contact_impulse(i).length_squared() <= 0.000001:
+				continue
+			var other := state.get_contact_collider_object(i)
+			if other == ram and ram_tick < 0:
+				ram_tick = Engine.get_physics_frames()
+			elif other == barrel and barrel_tick < 0:
+				barrel_tick = Engine.get_physics_frames()

@@ -157,6 +157,8 @@ func detonate(origin_event: PhysicsEventContext = null) -> void:
 		return
 	if event.source_kind == "environment":
 		PhysicsEventGate.record_environment_motion(self)
+	elif ball != null:
+		remove_meta(PhysicsEventGate.ENVIRONMENT_MOTION)
 	is_detonated = true
 	is_dislodged = true
 	visible = true

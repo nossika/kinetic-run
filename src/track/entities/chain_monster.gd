@@ -96,7 +96,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			continue
 		var id := other.get_instance_id()
 		if impulse.length_squared() > 0.000001:
-			PhysicsEventGate.collect_environment_contact(self, other, state)
+			PhysicsEventGate.collect_environment_contact(self, other, impulse)
 		if _contacts_with_impulse.has(id):
 			current_contacts[id] = true
 		elif impulse.length_squared() > 0.000001:
@@ -114,6 +114,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_contacts_with_impulse = current_contacts
 	# Keep momentum from applied forces, not incidental support or player impulses.
 	_field_velocity = state.linear_velocity - contact_impulse / mass
+	if not current_contacts.is_empty():
+		PhysicsEventGate.snapshot_contact_motion(self, state, contact_impulse)
+	if is_patrolling and _player_contact_tick != tick:
+		if _environment_hit_source != null:
+			PhysicsEventGate.collect_knockdown(self, _environment_hit_source.get_ref())
+		elif _has_field_knockdown():
+			PhysicsEventGate.collect_knockdown(self)
 
 
 func _physics_process(delta: float) -> void:
